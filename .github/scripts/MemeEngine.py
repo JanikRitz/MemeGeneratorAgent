@@ -114,6 +114,7 @@ class MemeEngine:
         _style_tokens = {
             "italic", "bold", "bd", "bi", "light", "thin", "heavy",
             "black", "medium", "semibold", "extrabold", "extralight",
+            "bolditalic",
         }
 
         name_lower = candidate.stem.lower()  # supports "Montserrat" or "Montserrat.ttf"
