@@ -1,0 +1,12 @@
+format: meme/v1
+input: media/examples/image.jpeg
+output: render/examples/look_classic.png
+steps:
+  - op: caption
+    style: classic
+    at: top
+    text: ONE DOES NOT SIMPLY
+  - op: caption
+    style: classic
+    at: bottom
+    text: SHIP ON A FRIDAY

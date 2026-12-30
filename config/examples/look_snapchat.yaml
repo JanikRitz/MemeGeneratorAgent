@@ -1,0 +1,10 @@
+format: meme/v1
+input: media/examples/vertical_video.mp4
+output: render/examples/look_snapchat.mp4
+steps:
+  - op: trim
+    start: 0
+    end: 3
+  - op: caption
+    style: snapchat
+    text: Wow that actually works 😂

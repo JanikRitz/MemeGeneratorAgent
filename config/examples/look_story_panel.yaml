@@ -1,0 +1,12 @@
+format: meme/v1
+input: media/examples/image.jpeg
+output: render/examples/look_story_panel.png
+steps:
+  - op: panel
+    style: story
+    side: bottom
+    background: "#d01c6f"
+    text: |-
+      The build had been green all week, so nobody was watching when it turned red.
+      By lunch there were four theories, two rollbacks and one very quiet colleague.
+      It was the cache. It is **always** the cache.

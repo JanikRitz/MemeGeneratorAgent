@@ -1,0 +1,16 @@
+format: meme/v1
+input: media/examples/vertical_video.mp4
+output: render/examples/look_tiktok.mp4
+steps:
+  - op: trim
+    start: 0
+    end: 4
+  - op: captions
+    style: tiktok
+    items:
+      - text: when the tests pass
+        end: 2
+      - text: |-
+          on the first try
+          and nobody knows why
+        start: 2

@@ -1,7 +1,8 @@
 # Compact Meme Jobs
 
-Status: implemented. The runner accepts standalone `meme/v1` jobs. All original
-examples have been migrated, and two concatenation examples have been added.
+Status: implemented. The runner accepts standalone `meme/v1` and `chat/v1` jobs as
+JSON or YAML. Convert existing JSON with `python .github/scripts/job_files.py <path>`;
+add `--replace` to delete each JSON file after converting it.
 
 ## Running Jobs
 
@@ -23,7 +24,8 @@ to change it. The example files refer to media you must provide; remote referenc
 require the existing Stash/Hydrus environment variables and working services.
 
 Concatenation requires FFmpeg's `ffprobe` executable on PATH, in addition to the
-FFmpeg binary MoviePy uses. Text jobs require the referenced fonts to be installed.
+FFmpeg binary MoviePy uses. Catalog fonts and emoji download on first use into
+`.meme-fonts/` (override with `MEME_FONT_DIR`); other fonts must be installed.
 Compact video encoding defaults to `libx264` so an NVIDIA GPU is not required.
 Use `--video-codec`, `--video-crf`, `--video-preset`, and `--threads` for overrides.
 `--config` (or the positional argument) always selects the compact job. To replace
@@ -160,8 +162,8 @@ including plain concatenation and concatenation of two independently trimmed cli
 ```
 
 Keep one shape for single-step and multi-step jobs: always `steps`, always `op`.
-Do not introduce one-key shorthands, natural-language commands, implicit operations,
-or a second YAML syntax. Short, predictable keys help constrained local models.
+Do not introduce one-key shorthands, natural-language commands or implicit operations.
+YAML and JSON jobs use the same keys. Short, predictable keys help constrained local models.
 
 Required job fields: `format`, `input`, `output`, nonempty `steps`.
 Optional job fields: `font`, `quality`, `encode`, `duration`.
@@ -342,8 +344,10 @@ not recovered by concat. Square-pixel branch intermediates are recommended.
 | Compact field | Existing parameter |
 | --- | --- |
 | `text` | `text`, or `text_data` for panel/static overlay |
-| `font`, `size` | `font_path`, `font_size` |
-| `at` | Text vertical alignment: `top`, `center`, `bottom` |
+| `font`, `size` | `font_path`, `font_size`; `size` is pixels or a share of the media's shorter side (`"5%"`) |
+| `color` | `text_color`; color tags in the text win |
+| `box` | `fill` (whole canvas), `bar` (full-width strip) or `lines` (rounded box per line); `bar` and `lines` apply to captions |
+| `at` | Text vertical alignment: `top`, `center`, `bottom`, or a position from 0 to 1 |
 | `align` | Text horizontal alignment: `left`, `center`, `right` |
 | `padding`, `background` | `text_padding`, `background_color` |
 | `stroke`, `stroke_color`, `shadow` | `stroke_width`, `stroke_fill`, `shadow_enabled` |
@@ -355,16 +359,18 @@ For static overlays translate alignment/padding to `horizontal_align`,
 media; panel `at` locates text inside it. Caption `at` aligns text within a full-frame
 canvas (`match_base_size: true`), not a separately positioned rectangle.
 
-Text markup and newlines pass through unchanged. No implicit capitalization, color
-wrapping, font substitution, auto-fit, or markup conversion. Built-in style values
-are fixed in the catalog: `meme`, `headline`, `meme-compact`, and `panel`.
+Line breaks at the end of a text are dropped; other newlines and markup pass through
+unchanged. Panels grow to fit their text. Captions, and panels with fixed `pixels`,
+shrink the font until the text fits and log a warning with the old and new size.
+Built-in style values are fixed in the catalog: `meme`, `headline`, `meme-compact`,
+`panel`, `snapchat`, `tiktok`, `classic`, `subtitle`, `story`, and `outlined`.
 The default style is `meme` for captions and `panel` for panels.
 Styles control appearance only; they never supply text, panel side, time, or encoding.
 
 For a caption/panel: built-in style < explicit step appearance.
 For each `captions` item: start from the item's named style, else the step's named
 style, else `meme`; then apply explicit shared step appearance, then item appearance.
-The job font fills missing font values; a step/item font takes precedence.
+The job font replaces the style's font; a step/item font takes precedence.
 Styles do not inherit other styles. Use the runner's `--presets` option for shared
 custom presets; jobs do not import preset files themselves.
 

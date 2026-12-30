@@ -1,0 +1,15 @@
+format: meme/v1
+input: media/examples/vertical_image.png
+output: render/examples/look_outlined_panel.png
+steps:
+  - op: panel
+    style: outlined
+    side: right
+    ratio: 0.7
+    font: montserrat-extrabold
+    color: "#f7c9dc"
+    text: |-
+      - Is the build green yet?
+      [color=#fff3b0]*- Almost.*[/color]
+      - You said that an hour ago.
+      [color=#fff3b0]- And I meant it every time.[/color]
