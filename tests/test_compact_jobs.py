@@ -207,6 +207,23 @@ class CompactCompilerTests(unittest.TestCase):
 
 
 class PlanExecutionTests(unittest.TestCase):
+    def test_cleanup_retries_a_briefly_locked_folder(self):
+        import shutil
+        from plan_executor import remove_tree
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "work"
+            target.mkdir()
+            real, attempts = shutil.rmtree, []
+            def locked_once(path):
+                attempts.append(path)
+                if len(attempts) == 1:
+                    raise PermissionError("locked")
+                real(path)
+            with patch("plan_executor.shutil.rmtree", side_effect=locked_once), patch("plan_executor.sleep"):
+                remove_tree(target)
+            self.assertEqual(len(attempts), 2)
+            self.assertFalse(target.exists())
+
     def test_failed_render_preserves_existing_output(self):
         from compact_compiler import ExecutionPlan, PlannedStep
         with tempfile.TemporaryDirectory() as directory:

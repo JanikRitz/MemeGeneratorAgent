@@ -46,6 +46,22 @@ def runtime_fingerprint(engine) -> str:
     })
 
 
+def retry_locked(action: Callable[[], None]) -> None:
+    # Windows virus scanners can briefly lock freshly written files.
+    for delay in (0.05, 0.2, 0.5, 1.0, None):
+        try:
+            action()
+            return
+        except PermissionError:
+            if delay is None:
+                raise
+            sleep(delay)
+
+
+def remove_tree(path: Path) -> None:
+    retry_locked(lambda: shutil.rmtree(path) if path.exists() else None)
+
+
 class DigestCache:
     """Persists (mtime, size) -> sha256 across CLI invocations so unchanged source
     media is never re-hashed just to compute a cache key."""
@@ -118,17 +134,8 @@ class ArtifactCache:
             files = {path.relative_to(artifacts).as_posix(): file_digest(path) for path in sorted(artifacts.rglob("*")) if path.is_file()}
             (staging / "manifest.json").write_text(json.dumps({"version": 1, "key": key, "files": files}, sort_keys=True), encoding="utf-8")
             destination = self.root / key
-            if destination.exists():
-                shutil.rmtree(destination)
-            # Windows virus scanners can briefly lock a freshly written folder.
-            for delay in (0.05, 0.2, 0.5, 1.0, None):
-                try:
-                    os.replace(staging, destination)
-                    break
-                except PermissionError:
-                    if delay is None:
-                        raise
-                    sleep(delay)
+            remove_tree(destination)
+            retry_locked(lambda: os.replace(staging, destination))
 
 
 def atomic_publish(source: Path, destination: Path) -> None:
@@ -256,7 +263,7 @@ class PlanExecutor:
                     report(index, f"{label}: cache {status}; {'rendering skipped' if hit else 'rendering'}")
                     phase_started = perf_counter()
                     if not hit:
-                        shutil.rmtree(workspace)
+                        remove_tree(workspace)
                         workspace.mkdir()
                         rendered = Path(engine.execute(step.operation, params, context))
                         timings["render"] = perf_counter() - phase_started
@@ -284,7 +291,7 @@ class PlanExecutor:
                     logger.error("%s: failed after %.3fs", label, perf_counter() - step_started)
                     raise ValueError(f"{step.source}: {exc}") from exc
                 finally:
-                    shutil.rmtree(workspace)
+                    remove_tree(workspace)
                 result = str(destination)
                 outputs[step.params["output_path"]] = result
                 for phase, elapsed in timings.items():
@@ -301,7 +308,7 @@ class PlanExecutor:
         finally:
             cleanup_started = perf_counter()
             if release or not succeeded:
-                shutil.rmtree(scratch)
+                remove_tree(scratch)
             if self._digest_store is not None:
                 self._digest_store.save()
             logger.info("Execution %s: %.3fs; %d cache hits, %d rendered; fingerprint %.3fs, key %.3fs, restore %.3fs, render %.3fs, store %.3fs, publish %.3fs, cleanup %.3fs",
