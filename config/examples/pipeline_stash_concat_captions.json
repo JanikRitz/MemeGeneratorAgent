@@ -7,8 +7,8 @@
     {
       "op": "captions",
       "items": [
-        { "style": "caption-top", "text": "YOUR BULLY GAVE OUT VOUCHERS" },
-        { "style": "caption-bottom", "start": 4, "text": "Every girl gets one" }
+        { "style": "classic", "at": "top", "text": "YOUR BULLY GAVE OUT VOUCHERS" },
+        { "style": "classic", "at": "bottom", "start": 4, "text": "Every girl gets one" }
       ]
     },
     {
@@ -18,14 +18,14 @@
           "input": "stash:scene:1739",
           "steps": [
             { "op": "trim", "start": 837, "end": 850 },
-            { "op": "caption", "style": "caption-bottom", "text": "it started innocently enough" }
+            { "op": "caption", "style": "classic", "at": "bottom", "text": "it started innocently enough" }
           ]
         },
         {
           "input": "stash:scene:1739",
           "steps": [
             { "op": "trim", "start": 1380, "end": 1389 },
-            { "op": "caption", "style": "caption-bottom", "text": "but escalated quickly" }
+            { "op": "caption", "style": "classic", "at": "bottom", "text": "but escalated quickly" }
           ]
         }
       ]

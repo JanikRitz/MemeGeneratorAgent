@@ -23,6 +23,12 @@ STYLES = {
     "headline": dict(size=24, align="center", at="center", padding=10, stroke=3, stroke_color="#000000", shadow=True, background="transparent", line_height=1.0, indent=0),
     "meme-compact": dict(size=20, align="center", at="center", padding=8, stroke=2, stroke_color="#000000", shadow=True, background="transparent", line_height=1.0, indent=0),
     "panel": dict(size=72, align="center", at="center", padding=16, stroke=0, stroke_color="#000000", shadow=False, background="#ffffff", line_height=1.0, indent=0),
+    "snapchat": dict(font="arimo", size="4.2%", color="#ffffff", align="center", at=0.75, padding=8, stroke=0, stroke_color="#000000", shadow=False, background="#00000099", box="bar", line_height=1.0, indent=0),
+    "tiktok": dict(font="tiktoksans-semibold", size="5%", color="#111111", align="center", at=0.25, padding=24, stroke=0, stroke_color="#000000", shadow=False, background="#ffffff", box="lines", line_height=1.0, indent=0),
+    "classic": dict(font="anton", size="10%", color="#ffffff", align="center", at="top", padding=16, stroke=4, stroke_color="#000000", shadow=False, background="transparent", line_height=1.0, indent=0),
+    "subtitle": dict(font="inter-semibold", size="4.5%", color="#ffffff", align="center", at=0.9, padding=20, stroke=3, stroke_color="#000000", shadow=True, background="transparent", line_height=1.0, indent=0),
+    "story": dict(font="arimo", size="4%", color="#ffffff", align="left", at="top", padding=16, stroke=0, stroke_color="#000000", shadow=False, background="#1f2937", line_height=1.0, indent=0),
+    "outlined": dict(font="arimo-bold", size="5%", color="#ffffff", align="left", at="top", padding=20, stroke=3, stroke_color="#000000", shadow=False, background="#ffffff", line_height=0.9, indent=0),
 }
 QUALITY = {
     "good": {"image": dict(image_quality=82, optimize=True), "video": dict(crf=20, preset="slow", bitrate="3000k", audio_bitrate="160k")},
@@ -31,7 +37,7 @@ QUALITY = {
     "super_crunchy": {"image": dict(image_quality=14, optimize=True), "video": dict(crf=40, preset="veryfast", bitrate="380k", audio_bitrate="40k")},
 }
 TEXT_KEYS = {
-    "font": "font_path", "size": "font_size", "align": "text_align", "at": "text_vertical_align",
+    "font": "font_path", "size": "font_size", "color": "text_color", "box": "box", "align": "text_align", "at": "text_vertical_align",
     "padding": "text_padding", "stroke": "stroke_width", "stroke_color": "stroke_fill",
     "shadow": "shadow_enabled", "background": "background_color", "line_height": "line_height",
     "paragraph_spacing": "paragraph_spacing", "indent": "paragraph_indent_px",
@@ -149,8 +155,8 @@ class CompactCompiler:
         if values.get("font"):
             self.engine._get_renderer(values["font"])
         from PIL import ImageColor
-        for key in ("background", "stroke_color"):
-            if values[key] != "transparent":
+        for key in ("background", "stroke_color", "color"):
+            if values.get(key, "transparent") != "transparent":
                 ImageColor.getcolor(values[key], "RGBA")
         return {TEXT_KEYS[key]: value for key, value in values.items()}
 

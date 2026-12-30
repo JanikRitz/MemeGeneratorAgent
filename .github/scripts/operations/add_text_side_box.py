@@ -11,6 +11,8 @@ try:
 except ImportError:
     from moviepy import CompositeVideoClip, ImageClip, VideoFileClip
 
+from RichTextRenderer import resolve_font_size
+
 from .base import OperationContext, OperationHandler
 from .registry import register_operation
 
@@ -65,7 +67,7 @@ class AddTextSideBoxOperation(OperationHandler):
 
         renderer = engine._get_renderer(params.get("font_path") or context.default_font_path)
         tokens = renderer.parse_tokens(params["text_data"])
-        font_size = int(params["font_size"]) if params.get("font_size") is not None else None
+        font_size = resolve_font_size(params["font_size"], base_w, base_h) if params.get("font_size") is not None else None
         if font_size:
             for token in tokens:
                 token.setdefault("size", int(font_size))
@@ -82,6 +84,7 @@ class AddTextSideBoxOperation(OperationHandler):
                 stroke_fill=params.get("stroke_fill", "#000000"),
                 shadow_enabled=bool(params.get("shadow_enabled", True)),
                 background_fill=params.get("background_color", "#101010"),
+                text_color=params.get("text_color", "#FFFFFF"),
                 line_height=float(params.get("line_height", 1.0)),
                 paragraph_spacing=int(params["paragraph_spacing"]) if params.get("paragraph_spacing") is not None else None,
                 paragraph_indent_px=int(params.get("paragraph_indent_px", 0)),
@@ -147,6 +150,7 @@ class AddTextSideBoxOperation(OperationHandler):
             stroke_fill=params.get("stroke_fill", "#000000"),
             shadow_enabled=bool(params.get("shadow_enabled", True)),
             background_fill=params.get("background_color", "#101010"),
+            text_color=params.get("text_color", "#FFFFFF"),
             line_height=float(params.get("line_height", 1.0)),
             paragraph_spacing=int(params["paragraph_spacing"]) if params.get("paragraph_spacing") is not None else None,
             paragraph_indent_px=int(params.get("paragraph_indent_px", 0)),

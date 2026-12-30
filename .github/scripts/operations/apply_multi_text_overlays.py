@@ -11,6 +11,8 @@ try:
 except ImportError:
     from moviepy import CompositeVideoClip, ImageClip, VideoFileClip
 
+from RichTextRenderer import resolve_font_size
+
 from .base import OperationContext, OperationHandler
 from .registry import register_operation
 
@@ -54,7 +56,7 @@ def _overlay_canvas(engine: Any, item: Dict[str, Any], params: Dict[str, Any], c
         height = int(item.get("height", int(base_h * 0.25)))
         position = engine._normalize_position(item.get("position", ["center", "top"]))
     renderer = engine._get_renderer(item.get("font_path") or params.get("font_path") or context.default_font_path)
-    font_size = int(item.get("font_size", renderer.default_size))
+    font_size = resolve_font_size(item.get("font_size", renderer.default_size), base_w, base_h)
     paragraph_spacing = item.get("paragraph_spacing")
     tokens = renderer.parse_tokens(text_data)
     for token in tokens:
@@ -64,12 +66,14 @@ def _overlay_canvas(engine: Any, item: Dict[str, Any], params: Dict[str, Any], c
         width,
         height,
         horizontal_align=str(item.get("text_align", "center")).lower(),
-        vertical_align=str(item.get("text_vertical_align", "center")).lower(),
+        vertical_align=item.get("text_vertical_align", "center"),
         padding=int(item.get("text_padding", 6)),
         stroke_width=int(item.get("stroke_width", 3)),
         stroke_fill=item.get("stroke_fill", "#000000"),
         shadow_enabled=bool(item.get("shadow_enabled", True)),
         background_fill=item.get("background_color", "transparent"),
+        text_color=item.get("text_color", "#FFFFFF"),
+        box=item.get("box", "fill"),
         line_height=float(item.get("line_height", 1.0)),
         paragraph_spacing=int(paragraph_spacing) if paragraph_spacing is not None else None,
         paragraph_indent_px=int(item.get("paragraph_indent_px", 0)),

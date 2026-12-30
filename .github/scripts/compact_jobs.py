@@ -2,7 +2,14 @@ from __future__ import annotations
 
 from typing import Annotated, Literal, Union
 
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StrictInt, StrictStr, model_validator
+
+
+def _strip_final_newlines(value: str) -> str:
+    value = value.rstrip("\n")
+    if not value:
+        raise ValueError("text must not be empty")
+    return value
 
 
 class Model(BaseModel):
@@ -13,6 +20,7 @@ PositiveInt = Annotated[int, Field(gt=0)]
 Positive = Annotated[float, Field(gt=0)]
 Nonnegative = Annotated[float, Field(ge=0)]
 Nonempty = Annotated[str, Field(min_length=1)]
+Text = Annotated[str, Field(min_length=1), AfterValidator(_strip_final_newlines)]
 Identifier = Union[StrictInt, Nonempty]
 
 
@@ -70,9 +78,11 @@ class Encoding(Model):
 class Appearance(Model):
     style: Style | None = None
     font: Nonempty | None = None
-    size: PositiveInt | None = None
+    size: PositiveInt | Annotated[str, Field(pattern=r"^\d+(?:\.\d+)?%$")] | None = None
+    color: Nonempty | None = None
     align: Literal["left", "center", "right"] | None = None
-    at: Literal["top", "center", "bottom"] | None = None
+    at: Literal["top", "center", "bottom"] | Annotated[float, Field(ge=0, le=1)] | None = None
+    box: Literal["fill", "bar", "lines"] | None = None
     padding: Annotated[int, Field(ge=0)] | None = None
     stroke: Annotated[int, Field(ge=0)] | None = None
     stroke_color: Nonempty | None = None
@@ -169,7 +179,7 @@ class Flip(Step):
 
 
 class TimedText(Appearance):
-    text: Nonempty
+    text: Text
     start: Nonnegative | None = None
     end: Positive | None = None
 
@@ -193,7 +203,7 @@ class Captions(Step, Appearance):
 
 class Panel(Step, Appearance):
     op: Literal["panel"]
-    text: Nonempty
+    text: Text
     side: Literal["top", "bottom", "left", "right"] = "top"
     ratio: Positive | None = None
     pixels: PositiveInt | None = None

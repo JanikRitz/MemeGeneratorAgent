@@ -15,6 +15,13 @@ except ImportError:
     from .fonts import EMOJI, FontFamily, emoji_image, font_file
 
 
+def resolve_font_size(value: Any, width: int, height: int) -> int:
+    """Resolve a pixel size, or a percentage of the media's shorter side such as '5%'."""
+    if isinstance(value, str) and value.endswith("%"):
+        return max(1, round(min(width, height) * float(value[:-1]) / 100))
+    return int(value)
+
+
 class RichTextRenderer:
     def __init__(self, default_font_path=r"C:\\Windows\\Fonts\\COMIC.ttf", default_size=40, family: FontFamily | None = None, weight: int = 400):
         self.default_font_path = Path(default_font_path)
@@ -222,7 +229,7 @@ class RichTextRenderer:
         for run, image in self._runs(text):
             if image is None:
                 bbox = draw.textbbox((0, 0), run, font=font, stroke_width=stroke)
-                width += max(draw.textlength(run, font=font), bbox[2] - bbox[0] + abs(shadow[0]))
+                width += draw.textlength(run, font=font)
                 top, bottom = min(top, bbox[1]), max(bottom, bbox[3])
             else:
                 run_width, run_height, run_top = self._emoji_box(image, font, size)
@@ -396,13 +403,24 @@ class RichTextRenderer:
         self.logger.warning("Text did not fit %sx%s: font size reduced from %s to %s", width, height, largest, chosen)
         return canvas, metrics
 
+    @staticmethod
+    def _draw_boxes(canvas: Image.Image, boxes: List[Tuple[float, float, float, float]], radius: int, color: Tuple[int, int, int, int]) -> None:
+        scale = 2
+        mask = Image.new("L", (canvas.width * scale, canvas.height * scale), 0)
+        mask_draw = ImageDraw.Draw(mask)
+        for box in boxes:
+            mask_draw.rounded_rectangle([round(value * scale) for value in box], radius * scale, fill=color[3])
+        layer = Image.new("RGBA", canvas.size, (*color[:3], 255))
+        layer.putalpha(mask.resize(canvas.size, Image.Resampling.LANCZOS))
+        canvas.alpha_composite(layer)
+
     def generate_canvas(
         self,
         structured_text,
         container_width,
         container_height,
         horizontal_align: str = "center",
-        vertical_align: str = "center",
+        vertical_align: str | float = "center",
         padding: int = 24,
         line_spacing: int = None,
         paragraph_spacing: int = None,
@@ -415,23 +433,28 @@ class RichTextRenderer:
         shadow_fill: Any = (0, 0, 0, 180),
         background_fill: Any = (0, 0, 0, 0),
         text_color: Any = "#FFFFFF",
+        box: str = "fill",
         return_metrics: bool = False,
     ):
+        background_rgba = self._to_rgba(background_fill, (0, 0, 0, 0))
         canvas = Image.new(
             "RGBA",
             (container_width, container_height),
-            self._to_rgba(background_fill, (0, 0, 0, 0)),
+            background_rgba if box == "fill" else (0, 0, 0, 0),
         )
         draw = ImageDraw.Draw(canvas)
 
         stroke_width = max(0, int(stroke_width))
         shadow = (int(shadow_offset[0]), int(shadow_offset[1])) if shadow_enabled else None
         shadow_rgba = self._to_rgba(shadow_fill, (0, 0, 0, 180))
-        max_width = max(1, int(container_width - (padding * 2)))
         line_height = max(0.6, float(line_height))
 
         font_sizes = [int(token.get("size", self.default_size)) for token in structured_text if token.get("text")]
         avg_font_size = max(8, int(sum(font_sizes) / len(font_sizes))) if font_sizes else self.default_size
+        box_pad = 0 if box == "fill" else round(avg_font_size * (0.45 if box == "bar" else 0.28))
+        padding += box_pad
+        edge = stroke_width + (abs(shadow[0]) if shadow else 0)
+        max_width = max(1, int(container_width - 2 * (padding + edge)))
         if line_spacing is None:
             line_spacing = max(2, int(round(avg_font_size * 0.16)))
         if paragraph_spacing is None:
@@ -486,7 +509,8 @@ class RichTextRenderer:
 
             current_idx = len(lines) - 1
             line_limit = max_width - (int(paragraph_indent_px) if line_start_reason[current_idx] == "explicit" else 0)
-            if line_widths[current_idx] + seg_w > line_limit and line_widths[current_idx] > 0:
+            trailing = font.getlength(seg_text) - font.getlength(seg_text.rstrip())
+            if line_widths[current_idx] + seg_w - trailing > line_limit and line_widths[current_idx] > 0:
                 wrap_break_count += 1
                 line_break_after[-1] = "wrap"
                 lines.append([])
@@ -536,6 +560,9 @@ class RichTextRenderer:
             y = max(padding, container_height - padding - total_text_height)
         elif vertical_align == "top":
             y = padding
+        elif isinstance(vertical_align, (int, float)):
+            lowest = container_height - padding - total_text_height
+            y = max(padding, min(lowest, round(container_height * vertical_align - total_text_height / 2)))
         else:
             y = max(padding, int((container_height - total_text_height) / 2))
 
@@ -550,26 +577,21 @@ class RichTextRenderer:
             total_text_height > container_height - 2 * padding
             or any(visible_width(index) > max_width for index in range(len(lines)))
         )
-        rendered_lines = 0
+        placements: List[Tuple[int, float, int]] = []
 
-        for idx, line in enumerate(lines):
-            line_w = line_widths[idx]
+        for idx in range(len(lines)):
+            line_w = visible_width(idx)
             line_h = line_heights[idx]
-            line_top_offset = line_tops[idx]
             explicit_line_indent = int(paragraph_indent_px) if line_start_reason[idx] == "explicit" else 0
 
             if horizontal_align == "right":
-                x = max(padding, container_width - padding - line_w - explicit_line_indent)
+                x = max(padding + edge, container_width - padding - edge - line_w - explicit_line_indent)
             elif horizontal_align == "left":
-                x = padding + explicit_line_indent
+                x = padding + edge + explicit_line_indent
             else:
-                x = max(padding, int((container_width - line_w) / 2) + explicit_line_indent)
+                x = max(padding + edge, int((container_width - line_w) / 2) + explicit_line_indent)
 
-            for chunk in line:
-                self._draw_text(canvas, draw, x, y - line_top_offset, chunk, stroke_width, stroke_fill, shadow, shadow_rgba)
-                x += chunk["w"]
-
-            rendered_lines += 1
+            placements.append((idx, x, y))
 
             if idx == len(lines) - 1:
                 continue
@@ -580,12 +602,30 @@ class RichTextRenderer:
                 break
             y = next_y
 
+        rendered_lines = len(placements)
+        if box == "bar":
+            last, _, last_y = placements[-1]
+            boxes = [(0, placements[0][2] - box_pad, container_width, last_y + line_heights[last] + box_pad)]
+            self._draw_boxes(canvas, boxes, 0, background_rgba)
+        elif box == "lines":
+            boxes = [
+                (x - box_pad, y - box_pad, x + visible_width(idx) + box_pad, y + line_heights[idx] + box_pad)
+                for idx, x, y in placements if lines[idx]
+            ]
+            self._draw_boxes(canvas, boxes, round(avg_font_size * 0.28), background_rgba)
+
+        for idx, x, y in placements:
+            for chunk in lines[idx]:
+                self._draw_text(canvas, draw, x, y - line_tops[idx], chunk, stroke_width, stroke_fill, shadow, shadow_rgba)
+                x += chunk["w"]
+
         metrics = {
             "overflowed": overflowed,
             "rendered_lines": rendered_lines,
             "total_lines": len(lines),
             "truncated_lines": max(0, len(lines) - rendered_lines),
             "max_line_width": int(max(line_widths) if line_widths else 0),
+            "text_width": math.ceil(max(visible_width(index) for index in range(len(lines)))),
             "text_total_height": int(total_text_height),
             "line_spacing": int(line_spacing),
             "paragraph_spacing": int(paragraph_spacing),

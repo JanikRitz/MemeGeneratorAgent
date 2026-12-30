@@ -5,7 +5,13 @@
       "meme": {"size": 40, "align": "center", "at": "center", "padding": 6, "stroke": 3, "stroke_color": "#000000", "shadow": true, "background": "transparent", "line_height": 1.0, "indent": 0},
       "headline": {"size": 24, "align": "center", "at": "center", "padding": 10, "stroke": 3, "stroke_color": "#000000", "shadow": true, "background": "transparent", "line_height": 1.0, "indent": 0},
       "meme-compact": {"size": 20, "align": "center", "at": "center", "padding": 8, "stroke": 2, "stroke_color": "#000000", "shadow": true, "background": "transparent", "line_height": 1.0, "indent": 0},
-      "panel": {"size": 72, "align": "center", "at": "center", "padding": 16, "stroke": 0, "stroke_color": "#000000", "shadow": false, "background": "#ffffff", "line_height": 1.0, "indent": 0}
+      "panel": {"size": 72, "align": "center", "at": "center", "padding": 16, "stroke": 0, "stroke_color": "#000000", "shadow": false, "background": "#ffffff", "line_height": 1.0, "indent": 0},
+      "snapchat": {"font": "arimo", "size": "4.2%", "color": "#ffffff", "align": "center", "at": 0.75, "padding": 8, "stroke": 0, "stroke_color": "#000000", "shadow": false, "background": "#00000099", "box": "bar", "line_height": 1.0, "indent": 0},
+      "tiktok": {"font": "tiktoksans-semibold", "size": "5%", "color": "#111111", "align": "center", "at": 0.25, "padding": 24, "stroke": 0, "stroke_color": "#000000", "shadow": false, "background": "#ffffff", "box": "lines", "line_height": 1.0, "indent": 0},
+      "classic": {"font": "anton", "size": "10%", "color": "#ffffff", "align": "center", "at": "top", "padding": 16, "stroke": 4, "stroke_color": "#000000", "shadow": false, "background": "transparent", "line_height": 1.0, "indent": 0},
+      "subtitle": {"font": "inter-semibold", "size": "4.5%", "color": "#ffffff", "align": "center", "at": 0.9, "padding": 20, "stroke": 3, "stroke_color": "#000000", "shadow": true, "background": "transparent", "line_height": 1.0, "indent": 0},
+      "story": {"font": "arimo", "size": "4%", "color": "#ffffff", "align": "left", "at": "top", "padding": 16, "stroke": 0, "stroke_color": "#000000", "shadow": false, "background": "#1f2937", "line_height": 1.0, "indent": 0},
+      "outlined": {"font": "arimo-bold", "size": "5%", "color": "#ffffff", "align": "left", "at": "top", "padding": 20, "stroke": 3, "stroke_color": "#000000", "shadow": false, "background": "#ffffff", "line_height": 0.9, "indent": 0}
     },
     "quality": {
       "good": {"image": {"image_quality": 82, "optimize": true}, "video": {"crf": 20, "preset": "slow", "bitrate": "3000k", "audio_bitrate": "160k"}},
@@ -64,6 +70,7 @@
       "steps": [
         {"op": "trim", "start": 0, "end": 10},
         {"op": "scale", "max_long_side": 960},
+        {"op": "crop", "left": 240, "right": 240},
         {
           "op": "captions",
           "items": [

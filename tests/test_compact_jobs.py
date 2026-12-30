@@ -28,11 +28,14 @@ def catalog_jobs():
 class CompactValidationTests(unittest.TestCase):
     def test_standalone_examples_match_catalog(self):
         expected = catalog_jobs()
-        files = list((ROOT / "config/examples").glob("*.json"))
-        self.assertEqual({path.stem for path in files}, set(expected))
-        for path in files:
+        files = {path.stem: path for path in (ROOT / "config/examples").glob("*.json")}
+        self.assertLessEqual(set(expected), set(files))
+        for name, path in files.items():
             with self.subTest(path=path.name), path.open(encoding="utf-8") as handle:
-                self.assertEqual(json.load(handle), expected[path.stem])
+                value = json.load(handle)
+                validate_job(value)
+                if name in expected:
+                    self.assertEqual(value, expected[name])
 
     def test_entire_catalog_validates(self):
         for name, value in catalog_jobs().items():
@@ -146,15 +149,15 @@ class CompactCompilerTests(unittest.TestCase):
             compiler.probe = lambda path: dict(is_video=True, width=1280, height=720, duration_sec=4000)
             plan = compiler.compile(job)
         self.assertEqual([step.operation for step in plan.steps], [
-            "trim_video", "scale_media", "apply_multi_text_overlays",
+            "trim_video", "scale_media", "crop_media", "apply_multi_text_overlays",
             "trim_video", "scale_media", "trim_video", "scale_media",
             "stack_media", "apply_multi_text_overlays", "concatenate_clips",
         ])
-        self.assertEqual(plan.steps[3].params["start_sec"], 2700)
-        self.assertEqual(plan.steps[5].params["start_sec"], 3360)
-        self.assertEqual(plan.steps[7].params["orientation"], "vertical")
+        self.assertEqual(plan.steps[4].params["start_sec"], 2700)
+        self.assertEqual(plan.steps[6].params["start_sec"], 3360)
+        self.assertEqual(plan.steps[8].params["orientation"], "vertical")
         self.assertEqual(plan.steps[-1].params["clip_paths"], [
-            plan.steps[2].params["output_path"], plan.steps[8].params["output_path"],
+            plan.steps[3].params["output_path"], plan.steps[9].params["output_path"],
         ])
 
     def test_text_is_never_resolved_as_a_source(self):

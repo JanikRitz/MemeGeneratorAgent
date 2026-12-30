@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from typing import Any, Dict, Optional
 
+from RichTextRenderer import resolve_font_size
+
 from .base import OperationContext, OperationHandler
 from .registry import register_operation
 
@@ -35,7 +37,7 @@ class GenerateTextOverlayOperation(OperationHandler):
         engine.logger.info("generate_text_overlay output=%s width=%s height=%s media_path=%s", out_p, video_width, video_height, params.get("media_path"))
         renderer = engine._get_renderer(params.get("font_path") or context.default_font_path)
         tokens = renderer.parse_tokens(params["text_data"])
-        font_size = int(params["font_size"]) if params.get("font_size") is not None else None
+        font_size = resolve_font_size(params["font_size"], video_width, video_height) if params.get("font_size") is not None else None
         if font_size:
             for token in tokens:
                 token.setdefault("size", int(font_size))
@@ -51,6 +53,8 @@ class GenerateTextOverlayOperation(OperationHandler):
             stroke_fill=params.get("stroke_fill", "#000000"),
             shadow_enabled=bool(params.get("shadow_enabled", True)),
             background_fill=params.get("background_color", "transparent"),
+            text_color=params.get("text_color", "#FFFFFF"),
+            box=params.get("box", "fill"),
             line_height=float(params.get("line_height", 1.0)),
             paragraph_spacing=int(params["paragraph_spacing"]) if params.get("paragraph_spacing") is not None else None,
             paragraph_indent_px=int(params.get("paragraph_indent_px", 0)),
