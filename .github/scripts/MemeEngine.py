@@ -32,8 +32,10 @@ except ImportError:
     )
 
 try:
+    from fonts import FONTS, match_family
     from RichTextRenderer import RichTextRenderer
 except ImportError:
+    from .fonts import FONTS, match_family
     from .RichTextRenderer import RichTextRenderer
 
 class MemeEngine:
@@ -139,8 +141,8 @@ class MemeEngine:
 
         if not matches:
             raise FileNotFoundError(
-                f"No font file found matching '{font_name_or_path}' in system font directories. "
-                f"Searched: {[str(d) for d in font_dirs if d.exists()]}"
+                f"Unknown font '{font_name_or_path}'. Downloadable fonts: {', '.join(FONTS)}. "
+                f"It is also not installed in: {[str(d) for d in font_dirs if d.exists()]}"
             )
 
         matches.sort(key=lambda x: (x[0], x[1]))
@@ -149,6 +151,9 @@ class MemeEngine:
     def _get_renderer(self, font_path: Optional[str] = None) -> "RichTextRenderer":
         if not font_path:
             return self.renderer
+        matched = match_family(font_path)
+        if matched is not None:
+            return RichTextRenderer(default_size=self.renderer.default_size, family=matched[0], weight=matched[1])
         fp = self._resolve_font_path(font_path)
         if fp == self.renderer.default_font_path:
             return self.renderer

@@ -14,5 +14,6 @@ media/
 render/
 logs/
 .meme-cache/
+.meme-fonts/
 .meme-scratch/
 .vscode/settings.json

@@ -147,7 +147,7 @@ class CompactCompiler:
             if layer is not None:
                 values.update({key: value for key, value in layer.model_dump(exclude_none=True).items() if key in TEXT_KEYS})
         if values.get("font"):
-            self.engine._resolve_font_path(values["font"])
+            self.engine._get_renderer(values["font"])
         from PIL import ImageColor
         for key in ("background", "stroke_color"):
             if values[key] != "transparent":

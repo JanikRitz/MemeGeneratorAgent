@@ -40,6 +40,11 @@ class TextLayoutTests(unittest.TestCase):
                 self.assertLess(ink_rows(canvas).max(), height - 16 + 2)
         self.assertGreater(fitting, 0)
 
+    def test_space_between_styled_spans_is_kept(self):
+        def width(text):
+            return self.renderer.generate_canvas(self.tokens(text, 40), 800, 100, return_metrics=True)[1]["max_line_width"]
+        self.assertGreater(width("**one** *two*"), width("**one***two*") + 5)
+
     def test_word_wider_than_the_container_is_reported(self):
         _, metrics = self.renderer.generate_canvas(
             self.tokens("Incomprehensibilities", 80), 200, 400, return_metrics=True)

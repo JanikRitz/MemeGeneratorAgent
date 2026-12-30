@@ -9,15 +9,26 @@ from typing import Any, Dict, List, Tuple
 
 from PIL import Image, ImageColor, ImageDraw, ImageFont
 
+try:
+    from fonts import EMOJI, FontFamily, emoji_image, font_file
+except ImportError:
+    from .fonts import EMOJI, FontFamily, emoji_image, font_file
+
+
 class RichTextRenderer:
-    def __init__(self, default_font_path=r"C:\\Windows\\Fonts\\COMIC.ttf", default_size=40):
+    def __init__(self, default_font_path=r"C:\\Windows\\Fonts\\COMIC.ttf", default_size=40, family: FontFamily | None = None, weight: int = 400):
         self.default_font_path = Path(default_font_path)
         self.default_size = default_size
+        self.family = family
+        self.weight = weight
         self.logger = logging.getLogger("rich_text_renderer")
         self._missing_variant_warned: set = set()
 
     @functools.lru_cache(maxsize=128)
     def _font_path_for_style(self, bold: bool, italic: bool) -> Path:
+        if self.family is not None:
+            return font_file(self.family, bold, italic)
+
         if not bold and not italic:
             return self.default_font_path
 
@@ -157,7 +168,15 @@ class RichTextRenderer:
     def _load_font(self, bold: bool, italic: bool, size: int):
         font_path = self._font_path_for_style(bold, italic)
         try:
-            return ImageFont.truetype(str(font_path), size)
+            font = ImageFont.truetype(str(font_path), size)
+            if self.family is not None and self.family.variable:
+                weight = (900 if self.weight >= 700 else 700) if bold else self.weight
+                wanted = {b"Weight": weight, b"Optical size": size, b"Slant": -6 if italic else 0}
+                font.set_variation_by_axes([
+                    min(axis["maximum"], max(axis["minimum"], wanted.get(axis["name"], axis["default"])))
+                    for axis in font.get_variation_axes()
+                ])
+            return font
         except OSError:
             self.logger.warning(
                 "Failed to load font '%s' at size %s — falling back to Pillow default font.",
@@ -170,7 +189,59 @@ class RichTextRenderer:
         # [ \t]* on BOTH sides: optional leading whitespace (preserves inter-token boundary
         # spaces), optional trailing whitespace (consumed so the next word starts clean).
         # Newlines are captured as standalone tokens and never consumed by \s*.
-        return re.findall(r"[ \t]*\S+[ \t]*|\n", text)
+        return re.findall(r"[ \t]*\S+[ \t]*|\n|[ \t]+", text)
+
+    def _runs(self, text: str) -> List[Tuple[str, Image.Image | None]]:
+        """Split text into plain runs and emoji images."""
+        runs: List[Tuple[str, Image.Image | None]] = []
+        position = 0
+        for match in EMOJI.finditer(text):
+            image = emoji_image(match.group())
+            if image is None:
+                continue
+            if match.start() > position:
+                runs.append((text[position:match.start()], None))
+            runs.append((match.group(), image))
+            position = match.end()
+        if position < len(text):
+            runs.append((text[position:], None))
+        return runs
+
+    @staticmethod
+    def _emoji_box(image: Image.Image, font, size: int) -> Tuple[int, int, int]:
+        """Return width, height and top offset of an emoji sitting on the text line."""
+        height = max(1, round(size * 1.1))
+        width = max(1, round(image.width * height / image.height))
+        return width, height, round(font.getmetrics()[0] + size * 0.17 - height)
+
+    def _measure(self, draw, text: str, font, size: int, stroke: int, shadow: Tuple[int, int]) -> Tuple[int, int, int]:
+        """Return the advance width and the top/bottom extent of a piece of text."""
+        # The reference glyphs keep line spacing even when a line has no descenders.
+        _, top, _, bottom = draw.textbbox((0, 0), "Hgy", font=font, stroke_width=stroke)
+        width = 0.0
+        for run, image in self._runs(text):
+            if image is None:
+                bbox = draw.textbbox((0, 0), run, font=font, stroke_width=stroke)
+                width += max(draw.textlength(run, font=font), bbox[2] - bbox[0] + abs(shadow[0]))
+                top, bottom = min(top, bbox[1]), max(bottom, bbox[3])
+            else:
+                run_width, run_height, run_top = self._emoji_box(image, font, size)
+                width += run_width
+                top, bottom = min(top, run_top), max(bottom, run_top + run_height)
+        return math.ceil(width), int(top + min(0, shadow[1])), int(bottom + max(0, shadow[1]))
+
+    def _draw_text(self, canvas, draw, x: float, y: float, chunk: Dict, stroke: int, stroke_fill, shadow: Tuple[int, int] | None, shadow_fill) -> None:
+        font, style = chunk["font"], chunk["style"]
+        for run, image in self._runs(chunk["text"]):
+            if image is not None:
+                width, height, top = self._emoji_box(image, font, style["size"])
+                canvas.alpha_composite(image.resize((width, height), Image.Resampling.LANCZOS), (max(0, round(x)), max(0, round(y + top))))
+                x += width
+                continue
+            if shadow is not None:
+                draw.text((x + shadow[0], y + shadow[1]), run, font=font, fill=shadow_fill)
+            draw.text((x, y), run, font=font, fill=style["color"], stroke_width=stroke, stroke_fill=stroke_fill)
+            x += draw.textlength(run, font=font)
 
     def _to_rgba(self, color: Any, default: Tuple[int, int, int, int]) -> Tuple[int, int, int, int]:
         if isinstance(color, str):
@@ -191,7 +262,7 @@ class RichTextRenderer:
 
     def _markdown_tokens(self, text_string: str) -> List[Dict]:
         tokens: List[Dict] = []
-        current = {"bold": False, "italic": False, "color": "#FFFFFF"}
+        current = {"bold": False, "italic": False, "color": None}
         i = 0
         buffer = []
 
@@ -232,7 +303,7 @@ class RichTextRenderer:
 
             if text_string[i : i + 8].lower() == "[/color]":
                 flush_buffer()
-                current["color"] = "#FFFFFF"
+                current["color"] = None
                 i += 8
                 continue
 
@@ -247,7 +318,7 @@ class RichTextRenderer:
             def __init__(self):
                 super().__init__()
                 self.tokens: List[Dict] = []
-                self.stack = [{"bold": False, "italic": False, "color": "#FFFFFF"}]
+                self.stack = [{"bold": False, "italic": False, "color": None}]
 
             def _style(self):
                 return self.stack[-1].copy()
@@ -343,6 +414,7 @@ class RichTextRenderer:
         shadow_offset: Tuple[int, int] = (2, 2),
         shadow_fill: Any = (0, 0, 0, 180),
         background_fill: Any = (0, 0, 0, 0),
+        text_color: Any = "#FFFFFF",
         return_metrics: bool = False,
     ):
         canvas = Image.new(
@@ -352,6 +424,8 @@ class RichTextRenderer:
         )
         draw = ImageDraw.Draw(canvas)
 
+        stroke_width = max(0, int(stroke_width))
+        shadow = (int(shadow_offset[0]), int(shadow_offset[1])) if shadow_enabled else None
         shadow_rgba = self._to_rgba(shadow_fill, (0, 0, 0, 180))
         max_width = max(1, int(container_width - (padding * 2)))
         line_height = max(0.6, float(line_height))
@@ -370,7 +444,7 @@ class RichTextRenderer:
                 continue
 
             style = {
-                "color": token.get("color", "#FFFFFF"),
+                "color": token.get("color") or text_color,
                 "bold": bool(token.get("bold", False)),
                 "italic": bool(token.get("italic", False)),
                 "size": int(token.get("size", self.default_size)),
@@ -408,25 +482,7 @@ class RichTextRenderer:
             style = segment["style"]
             font = self._load_font(style["bold"], style["italic"], style["size"])
             seg_text = segment["text"]
-            bbox = draw.textbbox((0, 0), seg_text, font=font, stroke_width=max(0, int(stroke_width)))
-            # Use advance-based length (not ink bbox) so leading/trailing spaces
-            # between styled spans contribute correct horizontal advance.
-            seg_advance_w = float(draw.textlength(seg_text, font=font))
-
-            seg_left = int(bbox[0])
-            seg_top = int(bbox[1])
-            seg_right = int(bbox[2])
-            seg_bottom = int(bbox[3])
-            if shadow_enabled:
-                shadow_dx = int(shadow_offset[0])
-                shadow_dy = int(shadow_offset[1])
-                seg_left = min(seg_left, seg_left + shadow_dx)
-                seg_top = min(seg_top, seg_top + shadow_dy)
-                seg_right = max(seg_right, seg_right + shadow_dx)
-                seg_bottom = max(seg_bottom, seg_bottom + shadow_dy)
-
-            seg_w = int(math.ceil(max(seg_advance_w, float(seg_right - seg_left))))
-            seg_h = max(1, int(seg_bottom - seg_top))
+            seg_w, seg_top, seg_bottom = self._measure(draw, seg_text, font, style["size"], stroke_width, shadow or (0, 0))
 
             current_idx = len(lines) - 1
             line_limit = max_width - (int(paragraph_indent_px) if line_start_reason[current_idx] == "explicit" else 0)
@@ -441,26 +497,6 @@ class RichTextRenderer:
                 line_break_after.append("end")
                 line_start_reason.append("wrap")
                 current_idx += 1
-                # Strip leading space from a segment that begins a new wrapped line.
-                seg_text = seg_text.lstrip(" \t")
-                if seg_text:
-                    bbox = draw.textbbox((0, 0), seg_text, font=font, stroke_width=max(0, int(stroke_width)))
-                    seg_advance_w = float(draw.textlength(seg_text, font=font))
-                    seg_left = int(bbox[0])
-                    seg_top = int(bbox[1])
-                    seg_right = int(bbox[2])
-                    seg_bottom = int(bbox[3])
-                    if shadow_enabled:
-                        shadow_dx = int(shadow_offset[0])
-                        shadow_dy = int(shadow_offset[1])
-                        seg_left = min(seg_left, seg_left + shadow_dx)
-                        seg_top = min(seg_top, seg_top + shadow_dy)
-                        seg_right = max(seg_right, seg_right + shadow_dx)
-                        seg_bottom = max(seg_bottom, seg_bottom + shadow_dy)
-                    seg_w = int(math.ceil(max(seg_advance_w, float(seg_right - seg_left))))
-                    seg_h = max(1, int(seg_bottom - seg_top))
-                else:
-                    seg_w = 0
 
             # Strip leading space on regular/wrapped line starts, but preserve
             # user-entered indentation after explicit newlines.
@@ -471,29 +507,11 @@ class RichTextRenderer:
                 and line_start_reason[current_idx] != "explicit"
             ):
                 seg_text = seg_text.lstrip(" \t")
-                if seg_text:
-                    bbox = draw.textbbox((0, 0), seg_text, font=font, stroke_width=max(0, int(stroke_width)))
-                    seg_advance_w = float(draw.textlength(seg_text, font=font))
-                    seg_left = int(bbox[0])
-                    seg_top = int(bbox[1])
-                    seg_right = int(bbox[2])
-                    seg_bottom = int(bbox[3])
-                    if shadow_enabled:
-                        shadow_dx = int(shadow_offset[0])
-                        shadow_dy = int(shadow_offset[1])
-                        seg_left = min(seg_left, seg_left + shadow_dx)
-                        seg_top = min(seg_top, seg_top + shadow_dy)
-                        seg_right = max(seg_right, seg_right + shadow_dx)
-                        seg_bottom = max(seg_bottom, seg_bottom + shadow_dy)
-                    seg_w = int(math.ceil(max(seg_advance_w, float(seg_right - seg_left))))
-                    seg_h = max(1, int(seg_bottom - seg_top))
-                else:
-                    seg_w = 0
-
+                seg_w, seg_top, seg_bottom = self._measure(draw, seg_text, font, style["size"], stroke_width, shadow or (0, 0))
             if not seg_text:
                 continue
 
-            lines[current_idx].append({"text": seg_text, "style": style, "font": font, "w": seg_w, "h": seg_h})
+            lines[current_idx].append({"text": seg_text, "style": style, "font": font, "w": seg_w})
             line_widths[current_idx] += seg_w
             if len(lines[current_idx]) == 1:
                 line_tops[current_idx] = seg_top
@@ -548,28 +566,7 @@ class RichTextRenderer:
                 x = max(padding, int((container_width - line_w) / 2) + explicit_line_indent)
 
             for chunk in line:
-                text = chunk["text"]
-                font = chunk["font"]
-                style = chunk["style"]
-                color = style["color"]
-                draw_y = y - line_top_offset
-
-                if shadow_enabled:
-                    draw.text(
-                        (x + int(shadow_offset[0]), draw_y + int(shadow_offset[1])),
-                        text,
-                        font=font,
-                        fill=shadow_rgba,
-                    )
-
-                draw.text(
-                    (x, draw_y),
-                    text,
-                    font=font,
-                    fill=color,
-                    stroke_width=max(0, int(stroke_width)),
-                    stroke_fill=stroke_fill,
-                )
+                self._draw_text(canvas, draw, x, y - line_top_offset, chunk, stroke_width, stroke_fill, shadow, shadow_rgba)
                 x += chunk["w"]
 
             rendered_lines += 1
