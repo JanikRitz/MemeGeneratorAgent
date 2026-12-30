@@ -10,7 +10,7 @@ import tempfile
 from collections.abc import Callable
 from importlib.metadata import version
 from pathlib import Path
-from time import perf_counter
+from time import perf_counter, sleep
 
 from operations.base import OperationContext
 
@@ -120,7 +120,15 @@ class ArtifactCache:
             destination = self.root / key
             if destination.exists():
                 shutil.rmtree(destination)
-            os.replace(staging, destination)
+            # Windows virus scanners can briefly lock a freshly written folder.
+            for delay in (0.05, 0.2, 0.5, 1.0, None):
+                try:
+                    os.replace(staging, destination)
+                    break
+                except PermissionError:
+                    if delay is None:
+                        raise
+                    sleep(delay)
 
 
 def atomic_publish(source: Path, destination: Path) -> None:
