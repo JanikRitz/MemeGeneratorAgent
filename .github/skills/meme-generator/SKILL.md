@@ -10,7 +10,7 @@ Write a job file, preview it, then render it. Run everything from the project ro
 1. **Look up the source.** `uv run .github/scripts/get_media_info.py <file>` gives size and duration. For Stash and Hydrus use the `find_*` and `get_*_info` scripts beside it; each has `--help`.
 2. **Write the job** as YAML, starting from the closest file in `config/examples/`.
 3. **Preview**: `uv run .github/scripts/run_meme_job.py <job> --preview-only --release` prints a PNG path. Open the PNG and check that all text is present and readable.
-4. **Render**: the same command without `--preview-only`. Done when it prints the output path with no `WARNING` about text size.
+4. **Render**: the same command without `--preview-only`. Done when it prints the output path without a `font size reduced` message.
 
 Add `--presets <file>` when the project has its own styles. `--validate` checks a job without touching media.
 
