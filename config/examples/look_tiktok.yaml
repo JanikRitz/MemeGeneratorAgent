@@ -7,6 +7,7 @@ steps:
     end: 4
   - op: captions
     style: tiktok
+    at: 0.8
     items:
       - text: when the tests pass
         end: 2

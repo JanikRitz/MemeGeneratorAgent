@@ -7,4 +7,5 @@ steps:
     end: 3
   - op: caption
     style: snapchat
+    at: center
     text: Wow that actually works 😂
