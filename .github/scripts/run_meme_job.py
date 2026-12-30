@@ -10,6 +10,7 @@ from time import perf_counter
 from tqdm import tqdm
 from tqdm.contrib.logging import logging_redirect_tqdm
 
+from chat_jobs import ChatJob, compile_chat
 from compact_compiler import CompactCompiler
 from compact_jobs import CompactJob, Presets, validate_job
 from job_files import find_job_files, load_job_file
@@ -18,7 +19,7 @@ from plan_executor import PlanExecutor
 
 
 def build_arg_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Run compact meme/v1 jobs from JSON or YAML.")
+    parser = argparse.ArgumentParser(description="Run meme/v1 and chat/v1 jobs from JSON or YAML.")
     parser.add_argument("config_path", nargs="?", help="Path to a JSON/YAML job or directory (positional)")
     parser.add_argument("--config", help="Path to a JSON/YAML job or directory")
     parser.add_argument("--presets", type=Path, help="Path to JSON/YAML style and quality preset overrides")
@@ -27,7 +28,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--validate", action="store_true", help="Validate compact job structure without resolving media or rendering")
     mode.add_argument("--expand", action="store_true", help="Print the resolved execution plan without rendering")
-    mode.add_argument("--schema", action="store_true", help="Print the compact job JSON Schema; no config required")
+    mode.add_argument("--schema", nargs="?", const="meme", choices=("meme", "chat"), help="Print the JSON Schema for meme (default) or chat jobs; no config required")
     parser.add_argument("--preview-only", action="store_true", help="Render PNG previews instead of full outputs")
     cache = parser.add_mutually_exclusive_group()
     cache.add_argument("--force", action="store_true", help="Rebuild all steps and refresh their cache entries")
@@ -73,7 +74,7 @@ def main() -> None:
 
 def run_jobs(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
     if args.schema:
-        print(json.dumps(CompactJob.model_json_schema(), indent=2))
+        print(json.dumps((ChatJob if args.schema == "chat" else CompactJob).model_json_schema(), indent=2))
         return
     config_arg = args.config or args.config_path
     if not config_arg:
@@ -113,7 +114,7 @@ def run_jobs(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
                 config = examples[args.example]
             if "operation" in config or "pipeline" in config:
                 raise ValueError("Legacy configs are no longer supported; use a compact meme/v1 job with input, output, and steps")
-            job = validate_job(config)
+            job = ChatJob.model_validate(config) if config.get("format") == "chat/v1" else validate_job(config)
             if args.validate:
                 print(f"Valid: {config_file}" + (f" ({args.example})" if args.example else ""))
                 continue
@@ -122,7 +123,11 @@ def run_jobs(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
             compile_started = perf_counter()
             engine = MemeEngine(str(project_root), logging.getLogger("meme_engine"))
             overrides = {"codec": args.video_codec, "crf": args.video_crf, "preset": args.video_preset, "threads": args.threads}
-            plan = CompactCompiler(project_root, engine, presets=presets).compile(job, preview=args.preview_only, overrides=overrides)
+            compiler = CompactCompiler(project_root, engine, presets=presets)
+            if isinstance(job, ChatJob):
+                plan = compile_chat(compiler, job, preview=args.preview_only, overrides=overrides)
+            else:
+                plan = compiler.compile(job, preview=args.preview_only, overrides=overrides)
             if report_progress:
                 logger.info("Compile (engine, sources, metadata): %.3fs", perf_counter() - compile_started)
             if args.expand:

@@ -67,6 +67,11 @@ class ExecutionPlan(Model):
         return PlanExecutor(directory).execute(self, engine, preview=preview, release=release, force=force)
 
 
+def scratch_directory(output: Path, job: Model) -> Path:
+    digest = hashlib.sha256(job.model_dump_json(by_alias=True).encode()).hexdigest()[:12]
+    return output.parent / ".meme-scratch" / f"{digest}-{uuid.uuid4().hex}"
+
+
 @dataclass
 class Media:
     path: str
@@ -128,9 +133,7 @@ class CompactCompiler:
         if output.suffix.lower() not in IMAGE_SUFFIXES | VIDEO_SUFFIXES:
             raise ValueError("output: use a supported image or video extension (GIF export is not supported)")
         actual_output = output.with_suffix(".png") if preview else output
-        digest = hashlib.sha256(job.model_dump_json(by_alias=True).encode()).hexdigest()[:12]
-        scratch = output.parent / ".meme-scratch" / f"{digest}-{uuid.uuid4().hex}"
-        self.plan = ExecutionPlan(output=str(actual_output), scratch=str(scratch))
+        self.plan = ExecutionPlan(output=str(actual_output), scratch=str(scratch_directory(output, job)))
         current = self.source(job.input, "input")
         for index, step in enumerate(job.steps):
             if preview and isinstance(step, Concat) and index != len(job.steps) - 1:

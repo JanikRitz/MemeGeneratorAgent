@@ -1,0 +1,33 @@
+format: chat/v1
+theme: imessage
+contact: Alex
+output: render/examples/chat_imessage.mp4
+messages:
+  - from: Alex
+    day: Yesterday 21:14
+    text: are you still awake?
+  - from: me
+    text: barely, why
+  - from: Alex
+    text: the release went out 🎉
+  - from: Alex
+    text: and I recorded the exact moment the last test turned green, you have to see this
+  - from: Alex
+    media: media/examples/video.mp4
+    open: true
+    start: 0
+    end: 3
+  - from: me
+    text: no way 😂😂
+  - from: me
+    text: I was sure the cache would break again
+  - from: Alex
+    day: Today 08:02
+    text: morning! this is the desk now
+  - from: Alex
+    media: media/examples/image.jpeg
+    open: true
+    show: 2
+    backdrop: black
+  - from: me
+    text: worth it 👍🏽

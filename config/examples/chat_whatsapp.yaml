@@ -1,0 +1,30 @@
+format: chat/v1
+theme: whatsapp
+contact: Release Crew
+output: render/examples/chat_whatsapp.mp4
+messages:
+  - from: Alex
+    day: Yesterday
+    time: "21:14"
+    text: who broke the build
+  - from: Sam
+    text: define broke
+  - from: me
+    time: "21:15"
+    text: it was like that when I got here
+  - from: Alex
+    time: "21:17"
+    media: media/examples/vertical_video.mp4
+    text: explain this then
+    open: true
+    start: 2
+    end: 5
+  - from: Sam
+    time: "21:18"
+    text: "ok so the short version is that I renamed one folder, and the long version involves three services, a cron job and an apology"
+  - from: me
+    media: media/examples/image.jpeg
+    open: true
+  - from: me
+    time: "21:20"
+    text: fixed ✅
