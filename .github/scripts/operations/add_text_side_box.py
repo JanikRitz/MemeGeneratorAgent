@@ -89,6 +89,8 @@ class AddTextSideBoxOperation(OperationHandler):
             )
             return metrics
 
+        # H.264 with odd dimensions falls back to yuv444p, which many players cannot decode.
+        video_output = out_p.suffix.lower() not in {".png", ".jpg", ".jpeg", ".webp"}
         if side_value in {"top", "bottom"}:
             min_panel_size = int(round(base_h * float(params.get("box_size_ratio", 0.22))))
             panel_size = int(params["box_size_px"] if params.get("box_size_px") is not None else min_panel_size)
@@ -96,6 +98,8 @@ class AddTextSideBoxOperation(OperationHandler):
                 measured = _measure_panel(base_w, panel_size)
                 required = int(measured.get("text_total_height", 0)) + (int(params.get("text_padding", 6)) * 2)
                 panel_size = max(panel_size, required)
+            if video_output:
+                panel_size += (base_h + panel_size) % 2
             panel_w, panel_h = base_w, max(1, panel_size)
             final_w, final_h = base_w, base_h + panel_h
             base_position = (0, panel_h) if side_value == "top" else (0, 0)
@@ -125,12 +129,14 @@ class AddTextSideBoxOperation(OperationHandler):
                                 best = mid
                                 right = mid - 1
                         panel_size = best
+            if video_output:
+                panel_size += (base_w + panel_size) % 2
             panel_w, panel_h = max(1, panel_size), base_h
             final_w, final_h = base_w + panel_w, base_h
             base_position = (panel_w, 0) if side_value == "left" else (0, 0)
             panel_position = (0, 0) if side_value == "left" else (base_w, 0)
 
-        panel_canvas, metrics = renderer.generate_canvas(
+        panel_canvas, metrics = renderer.fit_canvas(
             tokens,
             panel_w,
             panel_h,
@@ -144,7 +150,6 @@ class AddTextSideBoxOperation(OperationHandler):
             line_height=float(params.get("line_height", 1.0)),
             paragraph_spacing=int(params["paragraph_spacing"]) if params.get("paragraph_spacing") is not None else None,
             paragraph_indent_px=int(params.get("paragraph_indent_px", 0)),
-            return_metrics=True,
         )
 
         png_name = (params.get("panel_png_name") or f"side_box_{side_value}") + ".png"

@@ -40,6 +40,45 @@ def _caption_preview_times(overlays: list[dict[str, Any]], duration: float) -> l
     return samples or [0.0]
 
 
+def _overlay_canvas(engine: Any, item: Dict[str, Any], params: Dict[str, Any], context: OperationContext, base_w: int, base_h: int, index: int):
+    text_data = item.get("text")
+    if not text_data and item.get("text_structured"):
+        text_data = "".join(part.get("text", "") for part in item["text_structured"])
+    if not text_data:
+        engine.logger.warning("overlay index=%s skipped due to empty text", index)
+        return None
+    if bool(item.get("match_base_size", True)):
+        width, height, position = base_w, base_h, (0, 0)
+    else:
+        width = int(item.get("width", base_w))
+        height = int(item.get("height", int(base_h * 0.25)))
+        position = engine._normalize_position(item.get("position", ["center", "top"]))
+    renderer = engine._get_renderer(item.get("font_path") or params.get("font_path") or context.default_font_path)
+    font_size = int(item.get("font_size", renderer.default_size))
+    paragraph_spacing = item.get("paragraph_spacing")
+    tokens = renderer.parse_tokens(text_data)
+    for token in tokens:
+        token.setdefault("size", font_size)
+    canvas, metrics = renderer.fit_canvas(
+        tokens,
+        width,
+        height,
+        horizontal_align=str(item.get("text_align", "center")).lower(),
+        vertical_align=str(item.get("text_vertical_align", "center")).lower(),
+        padding=int(item.get("text_padding", 6)),
+        stroke_width=int(item.get("stroke_width", 3)),
+        stroke_fill=item.get("stroke_fill", "#000000"),
+        shadow_enabled=bool(item.get("shadow_enabled", True)),
+        background_fill=item.get("background_color", "transparent"),
+        line_height=float(item.get("line_height", 1.0)),
+        paragraph_spacing=int(paragraph_spacing) if paragraph_spacing is not None else None,
+        paragraph_indent_px=int(item.get("paragraph_indent_px", 0)),
+    )
+    if metrics.get("overflowed"):
+        engine.logger.warning("overlay index=%s truncated text: rendered_lines=%s total_lines=%s truncated_lines=%s", index, metrics.get("rendered_lines"), metrics.get("total_lines"), metrics.get("truncated_lines"))
+    return canvas, position
+
+
 @register_operation
 class ApplyMultiTextOverlaysOperation(OperationHandler):
     name = "apply_multi_text_overlays"
@@ -85,54 +124,10 @@ class ApplyMultiTextOverlaysOperation(OperationHandler):
                     end_time = float(item.get("end_time", preview_duration if not media_is_video else clip.duration))
                     if start_time > preview_time or preview_time >= end_time:
                         continue
-                    text_data = item.get("text")
-                    if not text_data and item.get("text_structured"):
-                        text_data = "".join(part.get("text", "") for part in item["text_structured"])
-                    if not text_data:
-                        engine.logger.warning("overlay index=%s skipped due to empty text", index)
+                    drawn = _overlay_canvas(engine, item, params, context, base_w, base_h, index)
+                    if drawn is None:
                         continue
-                    width = int(item.get("width", base_w))
-                    height = int(item.get("height", int(base_h * 0.25)))
-                    position = engine._normalize_position(item.get("position", ["center", "top"]))
-                    if bool(item.get("match_base_size", True)):
-                        width = int(base_w)
-                        height = int(base_h)
-                        position = (0, 0)
-                    text_align = str(item.get("text_align", "center")).lower()
-                    text_vertical_align = str(item.get("text_vertical_align", "center")).lower()
-                    text_padding = int(item.get("text_padding", 6))
-                    stroke_width = int(item.get("stroke_width", 3))
-                    stroke_fill = item.get("stroke_fill", "#000000")
-                    shadow_enabled = bool(item.get("shadow_enabled", True))
-                    item_renderer = engine._get_renderer(item.get("font_path") or params.get("font_path") or context.default_font_path)
-                    font_size = int(item.get("font_size", item_renderer.default_size))
-                    background_color = item.get("background_color", "transparent")
-                    line_height = float(item.get("line_height", 1.0))
-                    paragraph_spacing = item.get("paragraph_spacing")
-                    if paragraph_spacing is not None:
-                        paragraph_spacing = int(paragraph_spacing)
-                    paragraph_indent_px = int(item.get("paragraph_indent_px", 0))
-                    tokens = item_renderer.parse_tokens(text_data)
-                    for token in tokens:
-                        token.setdefault("size", font_size)
-                    canvas, metrics = item_renderer.generate_canvas(
-                        tokens,
-                        width,
-                        height,
-                        horizontal_align=text_align,
-                        vertical_align=text_vertical_align,
-                        padding=text_padding,
-                        stroke_width=stroke_width,
-                        stroke_fill=stroke_fill,
-                        shadow_enabled=shadow_enabled,
-                        background_fill=background_color,
-                        line_height=line_height,
-                        paragraph_spacing=paragraph_spacing,
-                        paragraph_indent_px=paragraph_indent_px,
-                        return_metrics=True,
-                    )
-                    if metrics.get("overflowed"):
-                        engine.logger.warning("overlay index=%s truncated text: rendered_lines=%s total_lines=%s truncated_lines=%s", index, metrics.get("rendered_lines"), metrics.get("total_lines"), metrics.get("truncated_lines"))
+                    canvas, position = drawn
                     canvas_rgba = canvas.convert("RGBA")
                     ox, oy = engine._position_to_pixels(position, base_w, base_h, canvas_rgba.width, canvas_rgba.height)
                     composite_img.alpha_composite(canvas_rgba, dest=(max(0, ox), max(0, oy)))
@@ -167,63 +162,19 @@ class ApplyMultiTextOverlaysOperation(OperationHandler):
 
         layered_clips = [base_clip]
         for index, item in enumerate(params["overlays"]):
-            text_data = item.get("text")
-            if not text_data and item.get("text_structured"):
-                text_data = "".join(part.get("text", "") for part in item["text_structured"])
-            if not text_data:
-                engine.logger.warning("overlay index=%s skipped due to empty text", index)
+            drawn = _overlay_canvas(engine, item, params, context, base_w, base_h, index)
+            if drawn is None:
                 continue
-            width = int(item.get("width", base_w))
-            height = int(item.get("height", int(base_h * 0.25)))
+            canvas, position = drawn
             start_time = float(item.get("start_time", 0.0))
             end_time = float(item.get("end_time", composition_duration))
-            position = engine._normalize_position(item.get("position", ["center", "top"]))
-            if bool(item.get("match_base_size", True)):
-                width = int(base_w)
-                height = int(base_h)
-                position = (0, 0)
-            text_align = str(item.get("text_align", "center")).lower()
-            text_vertical_align = str(item.get("text_vertical_align", "center")).lower()
-            text_padding = int(item.get("text_padding", 6))
-            stroke_width = int(item.get("stroke_width", 3))
-            stroke_fill = item.get("stroke_fill", "#000000")
-            shadow_enabled = bool(item.get("shadow_enabled", True))
-            item_renderer = engine._get_renderer(item.get("font_path") or params.get("font_path") or context.default_font_path)
-            font_size = int(item.get("font_size", item_renderer.default_size))
-            background_color = item.get("background_color", "transparent")
-            line_height = float(item.get("line_height", 1.0))
-            paragraph_spacing = item.get("paragraph_spacing")
-            if paragraph_spacing is not None:
-                paragraph_spacing = int(paragraph_spacing)
-            paragraph_indent_px = int(item.get("paragraph_indent_px", 0))
             overlay_name = item.get("overlay_name", f"overlay_{index:03d}") + ".png"
             overlay_path = overlay_root / overlay_name
-            tokens = item_renderer.parse_tokens(text_data)
-            for token in tokens:
-                token.setdefault("size", font_size)
-            canvas, metrics = item_renderer.generate_canvas(
-                tokens,
-                width,
-                height,
-                horizontal_align=text_align,
-                vertical_align=text_vertical_align,
-                padding=text_padding,
-                stroke_width=stroke_width,
-                stroke_fill=stroke_fill,
-                shadow_enabled=shadow_enabled,
-                background_fill=background_color,
-                line_height=line_height,
-                paragraph_spacing=paragraph_spacing,
-                paragraph_indent_px=paragraph_indent_px,
-                return_metrics=True,
-            )
             canvas.save(str(overlay_path), format="PNG")
-            if metrics.get("overflowed"):
-                engine.logger.warning("overlay index=%s truncated text: png=%s rendered_lines=%s total_lines=%s truncated_lines=%s", index, overlay_path, metrics.get("rendered_lines"), metrics.get("total_lines"), metrics.get("truncated_lines"))
             overlay_clip = engine._clip_with_position(engine._clip_with_end(engine._clip_with_start(ImageClip(str(overlay_path)), start_time), end_time), position)
             resources.callback(overlay_clip.close)
             layered_clips.append(overlay_clip)
-            engine.logger.info("overlay index=%s png=%s start=%s end=%s position=%s text_align=%s text_v_align=%s", index, overlay_path, start_time, end_time, position, text_align, text_vertical_align)
+            engine.logger.info("overlay index=%s png=%s start=%s end=%s position=%s", index, overlay_path, start_time, end_time, position)
 
         composed = CompositeVideoClip(layered_clips)
         fps = 24.0 if not media_is_video else float(getattr(base_clip, "fps", 24) or 24)

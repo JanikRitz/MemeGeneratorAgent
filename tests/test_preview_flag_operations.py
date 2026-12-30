@@ -29,7 +29,7 @@ class PreviewFlagOperationTests(unittest.TestCase):
                 color = (255, 0, 0, 255) if tokens[0]["text"] == "First Caption" else (0, 0, 255, 255)
                 return Image.new("RGBA", (4, 4), color), {}
 
-            renderer.generate_canvas.side_effect = render_overlay
+            renderer.fit_canvas.side_effect = render_overlay
             with patch.object(engine, "_get_renderer", return_value=renderer):
                 result = engine.execute(
                     "apply_multi_text_overlays",

@@ -40,7 +40,7 @@ class GenerateTextOverlayOperation(OperationHandler):
             for token in tokens:
                 token.setdefault("size", int(font_size))
 
-        canvas, metrics = renderer.generate_canvas(
+        canvas, metrics = renderer.fit_canvas(
             tokens,
             video_width,
             video_height,
@@ -54,7 +54,6 @@ class GenerateTextOverlayOperation(OperationHandler):
             line_height=float(params.get("line_height", 1.0)),
             paragraph_spacing=int(params["paragraph_spacing"]) if params.get("paragraph_spacing") is not None else None,
             paragraph_indent_px=int(params.get("paragraph_indent_px", 0)),
-            return_metrics=True,
         )
         if bool(params.get("compose_on_media", False)):
             media_path = params.get("media_path")

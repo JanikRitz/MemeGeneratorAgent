@@ -293,6 +293,38 @@ class RichTextRenderer:
             return self._html_tokens(text_string)
         return self._markdown_tokens(text_string)
 
+    def fit_canvas(self, tokens, width: int, height: int, min_size: int = 12, **options):
+        """Render tokens, shrinking the font until the text fits the container."""
+        canvas, metrics = self.generate_canvas(tokens, width, height, return_metrics=True, **options)
+        sizes = [int(token.get("size", self.default_size)) for token in tokens if token.get("text")]
+        if not metrics["overflowed"] or not sizes:
+            return canvas, metrics
+
+        largest = max(sizes)
+
+        def render(size: int):
+            scaled = [
+                {**token, "size": max(1, round(int(token.get("size", self.default_size)) * size / largest))}
+                for token in tokens
+            ]
+            return self.generate_canvas(scaled, width, height, return_metrics=True, **options)
+
+        low, high = min(min_size, largest), largest - 1
+        chosen = low
+        canvas, metrics = render(low)
+        if not metrics["overflowed"]:
+            while low <= high:
+                size = (low + high) // 2
+                candidate = render(size)
+                if candidate[1]["overflowed"]:
+                    high = size - 1
+                else:
+                    canvas, metrics = candidate
+                    chosen = size
+                    low = size + 1
+        self.logger.warning("Text did not fit %sx%s: font size reduced from %s to %s", width, height, largest, chosen)
+        return canvas, metrics
+
     def generate_canvas(
         self,
         structured_text,
@@ -352,9 +384,9 @@ class RichTextRenderer:
 
         lines: List[List[Dict]] = [[]]
         line_widths: List[int] = [0]
-        line_heights: List[int] = [self.default_size]
+        line_heights: List[int] = [avg_font_size]
         line_tops: List[int] = [0]
-        line_bottoms: List[int] = [self.default_size]
+        line_bottoms: List[int] = [avg_font_size]
         line_break_after: List[str] = ["end"]
         line_start_reason: List[str] = ["start"]
         explicit_break_count = 0
@@ -366,9 +398,9 @@ class RichTextRenderer:
                 line_break_after[-1] = "explicit"
                 lines.append([])
                 line_widths.append(0)
-                line_heights.append(self.default_size)
+                line_heights.append(avg_font_size)
                 line_tops.append(0)
-                line_bottoms.append(self.default_size)
+                line_bottoms.append(avg_font_size)
                 line_break_after.append("end")
                 line_start_reason.append("explicit")
                 continue
@@ -397,14 +429,15 @@ class RichTextRenderer:
             seg_h = max(1, int(seg_bottom - seg_top))
 
             current_idx = len(lines) - 1
-            if line_widths[current_idx] + seg_w > max_width and line_widths[current_idx] > 0:
+            line_limit = max_width - (int(paragraph_indent_px) if line_start_reason[current_idx] == "explicit" else 0)
+            if line_widths[current_idx] + seg_w > line_limit and line_widths[current_idx] > 0:
                 wrap_break_count += 1
                 line_break_after[-1] = "wrap"
                 lines.append([])
                 line_widths.append(0)
-                line_heights.append(self.default_size)
+                line_heights.append(avg_font_size)
                 line_tops.append(0)
-                line_bottoms.append(self.default_size)
+                line_bottoms.append(avg_font_size)
                 line_break_after.append("end")
                 line_start_reason.append("wrap")
                 current_idx += 1
@@ -488,7 +521,17 @@ class RichTextRenderer:
         else:
             y = max(padding, int((container_height - total_text_height) / 2))
 
-        overflowed = False
+        def visible_width(index: int) -> float:
+            if not lines[index]:
+                return 0.0
+            last = lines[index][-1]
+            trailing = last["font"].getlength(last["text"]) - last["font"].getlength(last["text"].rstrip())
+            return line_widths[index] - trailing
+
+        overflowed = (
+            total_text_height > container_height - 2 * padding
+            or any(visible_width(index) > max_width for index in range(len(lines)))
+        )
         rendered_lines = 0
 
         for idx, line in enumerate(lines):
@@ -537,12 +580,8 @@ class RichTextRenderer:
             gap = paragraph_spacing if line_break_after[idx] == "explicit" else line_spacing
             next_y = y + max(1, int(round(line_h * line_height))) + gap
             if next_y > container_height - padding:
-                overflowed = True
                 break
             y = next_y
-
-        if rendered_lines < len(lines):
-            overflowed = True
 
         metrics = {
             "overflowed": overflowed,
