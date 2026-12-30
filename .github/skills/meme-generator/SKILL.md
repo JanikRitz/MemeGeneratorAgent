@@ -1,6 +1,6 @@
 ---
 name: meme-generator
-description: Caption images and videos, add text panels, trim, crop, stack or join clips, and generate fake iMessage/WhatsApp chat videos from short YAML or JSON jobs. Use when creating or editing a meme/v1 or chat/v1 job, or choosing a caption look or font.
+description: Caption images and videos, add text panels, trim, crop, stack or join clips, and generate fake iMessage/WhatsApp/Snapchat chat videos from short YAML or JSON jobs. Use when creating or editing a meme/v1 or chat/v1 job, or choosing a caption look or font.
 ---
 
 # Meme Generator
@@ -53,12 +53,13 @@ Read [compact-format.md](../../../docs/compact-format.md) for joining, stacking,
 
 ## Chat videos (`chat/v1`)
 
-Start from `config/examples/chat_imessage.yaml` or `chat_whatsapp.yaml`. The video scrolls through an existing conversation.
+Start from `chat_imessage.yaml`, `chat_whatsapp.yaml`, `chat_snapchat.yaml` or `chat_snapchat_group.yaml` in `config/examples/`; `theme` picks the app. The video scrolls through an existing conversation.
 
 - `from: me` is the phone's owner. Two or more other senders make it a group chat.
 - `open: true` plays the media fullscreen. Give videos `start` and `end`, and images `show` (seconds).
 - `backdrop: blur|black` fills the space around opened media, for the whole chat or one message.
-- `day` adds a date label. `time` sets the WhatsApp time and carries over to later messages.
+- `day` adds a date label. `time` sets the WhatsApp or Snapchat time and carries over to later messages; in Snapchat a new time starts a new name block.
+- For a snap with a caption bar, render it first with the `snapchat` caption style and use that output as `media`.
 - `speed` changes reading and scrolling pace; `pause` overrides the rest on one message.
 
 `uv run .github/scripts/run_meme_job.py --schema chat` lists every field; `--schema` does the same for `meme/v1`.

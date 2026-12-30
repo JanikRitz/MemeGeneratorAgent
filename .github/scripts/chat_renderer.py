@@ -35,7 +35,10 @@ THEMES = {
     ("imessage", True): Theme("inter", "#000000", "#161617", "#ffffff", "#0a84ff", "#262629", "#ffffff", "#0a84ff", "#ffffff", "#8e8e93", "#1c1c1e", 16.5),
     ("whatsapp", False): Theme("roboto", "#efeae2", "#008069", "#ffffff", "#00a884", "#ffffff", "#111b21", "#d9fdd3", "#111b21", "#667781", "#ffffff", 16),
     ("whatsapp", True): Theme("roboto", "#0b141a", "#1f2c34", "#e9edef", "#00a884", "#1f2c34", "#e9edef", "#005c4b", "#e9edef", "#8696a0", "#1f2c34", 16),
+    ("snapchat", False): Theme("nunitosans", "#ffffff", "#ffffff", "#16191c", "#0eadff", "#ffffff", "#16191c", "#ffffff", "#16191c", "#8f959b", "#ffffff", 17),
+    ("snapchat", True): Theme("nunitosans", "#121212", "#121212", "#f5f5f5", "#0eadff", "#121212", "#f5f5f5", "#121212", "#f5f5f5", "#8f959b", "#1e1e1e", 17),
 }
+SNAP_ME = "#f23c57"
 
 
 @dataclass
@@ -89,6 +92,10 @@ def curve(start, control, end, steps: int = 12) -> list[tuple[float, float]]:
     ]
 
 
+def ring(x: float, y: float, radius: float) -> list[tuple[float, float]]:
+    return [(x + radius * math.cos(step * math.pi / 18), y + radius * math.sin(step * math.pi / 18)) for step in range(37)]
+
+
 class ChatView:
     """Lays out a conversation once, then draws any moment of scrolling through it."""
 
@@ -100,7 +107,7 @@ class ChatView:
         self.params = params
         self.stills = stills
         self.videos = videos
-        self.renderers = {weight: RichTextRenderer(family=FONTS[self.theme.font], weight=weight) for weight in (400, 600)}
+        self.renderers = {weight: RichTextRenderer(family=FONTS[self.theme.font], weight=weight) for weight in (400, 500, 600, 800)}
         self.header = self._header()
         self.footer = self._footer()
         self.view_height = self.height - self.header.height - self.footer.height
@@ -115,9 +122,10 @@ class ChatView:
         renderer = self.renderers[weight]
         size = self.px(points)
         tokens = [{"text": value, "size": size}]
+        spacing = self.px(4 if self.app == "snapchat" else 1)
         options = dict(
             horizontal_align="left", vertical_align="top", padding=0, stroke_width=0, shadow_enabled=False, text_color=color,
-            background_fill=on, line_spacing=self.px(1), paragraph_spacing=self.px(1), return_metrics=True,
+            background_fill=on, line_spacing=spacing, paragraph_spacing=spacing, return_metrics=True,
         )
         limit = max_width or self.width * 4
         _, metrics = renderer.generate_canvas(tokens, limit, size, **options)
@@ -158,9 +166,9 @@ class ChatView:
     def _header(self) -> Image.Image:
         theme, px = self.theme, self.px
         apple = self.app == "imessage"
-        header = Image.new("RGBA", (self.width, px(132 if apple else 98)), theme.header)
+        header = Image.new("RGBA", (self.width, px({"imessage": 132, "whatsapp": 98, "snapchat": 90}[self.app])), theme.header)
         clock = self.text(self.params["clock"], 15, theme.header_text, theme.header, weight=600)
-        header.paste(clock, (px(28 if apple else 18), px(13)))
+        header.paste(clock, (px(18 if self.app == "whatsapp" else 28), px(22.5) - clock.height // 2))
         battery = shape((px(28), px(13)), theme.header_text, lambda draw, s: (
             draw.rounded_rectangle((0, 0, px(24) * s, px(13) * s - 1), px(3.5) * s, outline=255, width=max(1, px(1) * s)),
             draw.rounded_rectangle((px(2.5) * s, px(2.5) * s, px(17) * s, px(13) * s - px(2.5) * s), px(1.5) * s, fill=255),
@@ -184,6 +192,19 @@ class ChatView:
             camera = self.lines((px(34), px(22)), theme.accent, [
                 [(3, 4), (21, 4), (21, 18), (3, 18), (3, 4)], [(24, 9), (31, 5), (31, 17), (24, 13)]], 2)
             header.alpha_composite(camera, (self.width - px(50), px(66)))
+        elif self.app == "snapchat":
+            avatar = self.avatar(36)
+            header.alpha_composite(back, (px(18), px(51)))
+            header.alpha_composite(avatar, (px(56), px(62) - avatar.height // 2))
+            name = self.one_line(self.params["contact"], 18, theme.header_text, theme.header, px(195), weight=800)
+            header.paste(name, (px(104), px(62) - name.height // 2))
+            handset = [(4, 2), (7.5, 2), (9.5, 7.5), (7.5, 10)] + curve((7.5, 10), (9.5, 14.5), (14, 16.5))
+            handset += [(16.5, 14.5), (22, 16.5), (22, 20)] + curve((22, 20), (21.5, 22), (19.5, 22)) + curve((19.5, 22), (3, 20.5), (2, 4)) + [(4, 2)]
+            header.alpha_composite(self.lines((px(24), px(24)), theme.header_text, [handset], 1.8), (px(309), px(50)))
+            camera = self.lines((px(28), px(24)), theme.header_text, [
+                [(4, 5), (17, 5), (19, 7), (19, 17), (17, 19), (4, 19), (2, 17), (2, 7), (4, 5)], [(19, 11), (25, 7), (25, 17), (19, 13)]], 1.8)
+            header.alpha_composite(camera, (px(352), px(50)))
+            header.alpha_composite(Image.new("RGBA", (self.width, px(0.6)), "#8e8e9355"), (0, header.height - px(0.6)))
         else:
             avatar = self.avatar(38)
             header.alpha_composite(back, (px(10), px(59)))
@@ -194,7 +215,44 @@ class ChatView:
                 header.alpha_composite(self.disc(px(4), theme.header_text), (self.width - px(22), px(62 + dot * 6.5)))
         return header
 
+    def _snap_footer(self) -> Image.Image:
+        theme, px = self.theme, self.px
+        footer = Image.new("RGBA", (self.width, px(70)), theme.background)
+        middle = px(27)
+
+        def place(image: Image.Image, center: float) -> None:
+            footer.alpha_composite(image, (px(center) - image.width // 2, middle - image.height // 2))
+
+        place(self.disc(px(36), theme.header_text), 26)
+        place(self.lines((px(24), px(24)), theme.background, [
+            [(4, 7), (8, 7), (9.5, 4.5), (14.5, 4.5), (16, 7), (20, 7), (21, 8), (21, 18), (20, 19), (4, 19), (3, 18), (3, 8), (4, 7)],
+            ring(12, 12.5, 3.5)], 2), 26)
+        size = (px(221), px(38))
+        line = px(1)
+        place(shape(size, "#8e8e93", lambda draw, s: draw.rounded_rectangle(
+            (0, 0, size[0] * s - 1, size[1] * s - 1), size[1] * s / 2, fill=90)), 161.5)
+        inner = (size[0] - 2 * line, size[1] - 2 * line)
+        place(shape(inner, theme.field, lambda draw, s: draw.rounded_rectangle(
+            (0, 0, inner[0] * s - 1, inner[1] * s - 1), inner[1] * s / 2, fill=255)), 161.5)
+        hint = self.text("Send a chat", 16, theme.muted, theme.field, weight=500)
+        footer.paste(hint, (px(65), middle - hint.height // 2))
+        icon = (px(24), px(24))
+        capsule = curve((9, 6), (9, 2.5), (12, 2.5)) + curve((12, 2.5), (15, 2.5), (15, 6)) + curve((15, 11), (15, 14.5), (12, 14.5)) + curve((12, 14.5), (9, 14.5), (9, 11)) + [(9, 6)]
+        cradle = curve((5.5, 11), (5.5, 18), (12, 18)) + curve((12, 18), (18.5, 18), (18.5, 11))
+        place(self.lines(icon, theme.header_text, [capsule, cradle, [(12, 18), (12, 21.5)]], 1.6), 251)
+        place(self.lines(icon, theme.header_text, [
+            ring(12, 12, 10), curve((7, 14), (12, 20), (17, 14)), [(8.7, 9), (8.7, 9.6)], [(15.3, 9), (15.3, 9.6)]], 1.8), 291)
+        place(self.lines(icon, theme.header_text, [
+            [(9, 3), (20, 3), (21.5, 4.5), (21.5, 19), (20, 20.5), (9, 20.5), (7.5, 19), (7.5, 4.5), (9, 3)],
+            [(4.5, 5.5), (2, 7), (4.5, 19)], [(10.5, 16.5), (13.5, 12.5), (15.5, 15), (17, 13.5), (18.5, 16.5)]], 1.8), 330)
+        pin = [point for point in ring(12, 10, 8) if point[1] <= 13]
+        pin.sort(key=lambda point: math.atan2(point[0] - 12, 10 - point[1]))
+        place(self.lines(icon, theme.header_text, [[(12, 22.5), *pin, (12, 22.5)], ring(12, 10, 2.8)], 1.8), 367)
+        return footer
+
     def _footer(self) -> Image.Image:
+        if self.app == "snapchat":
+            return self._snap_footer()
         theme, px = self.theme, self.px
         apple = self.app == "imessage"
         base = theme.header if apple else theme.background
@@ -256,7 +314,7 @@ class ChatView:
             button.alpha_composite(shape((size, size), "#ffffff", lambda draw, s: draw.polygon(
                 [(size * s * x, size * s * y) for x, y in ((0.39, 0.29), (0.39, 0.71), (0.73, 0.5))], fill=255)))
             image.alpha_composite(button, ((image.width - size) // 2, (image.height - size) // 2))
-        return rounded(image, self.px(18 if self.app == "imessage" else 7))
+        return rounded(image, self.px({"imessage": 18, "whatsapp": 7, "snapchat": 9}[self.app]))
 
     def _stamp(self, time: str | None, mine: bool, on: str) -> Image.Image | None:
         if self.app != "whatsapp" or time is None:
@@ -276,6 +334,17 @@ class ChatView:
         color, text_color = (theme.sent, theme.sent_text) if mine else (theme.received, theme.received_text)
         thumb = self.thumbnail(message["media"]) if "media" in message else None
         text = message.get("text")
+        if self.app == "snapchat":
+            parts = [thumb] if thumb is not None else []
+            if text is not None:
+                parts.append(self.text(text, theme.text_size, text_color, theme.background, self.width - px(32), weight=500))
+            gap = px(6)
+            result = Image.new("RGBA", (max(part.width for part in parts), sum(part.height for part in parts) + gap * (len(parts) - 1)), (0, 0, 0, 0))
+            y = 0
+            for part in parts:
+                result.alpha_composite(part, (0, y))
+                y += part.height + gap
+            return result, 0, (0, 0, thumb.width, thumb.height) if thumb is not None else None
         if self.app == "imessage":
             parts = []
             if thumb is not None:
@@ -333,18 +402,21 @@ class ChatView:
         placed: list[tuple[Image.Image, int, int]] = []
         items: list[Item] = []
         y, time = px(12), None
+        snap = self.app == "snapchat"
+        snap_colors = (theme.accent, *SENDER_COLORS[2:])
         for index, message in enumerate(messages):
             mine = message["from"] == "me"
-            time = message.get("time", time)
+            previous_time, time = time, message.get("time", time)
             following = messages[index + 1] if index + 1 < len(messages) else None
-            first = index == 0 or messages[index - 1]["from"] != message["from"] or "day" in message
+            first = index == 0 or messages[index - 1]["from"] != message["from"] or "day" in message or (snap and time != previous_time)
             last = following is None or following["from"] != message["from"] or "day" in following
-            y += px(9 if first else 2.5) if index else 0
+            gap = px((13 if snap else 9) if first else (8 if snap else 2.5)) if index else 0
+            y += gap
             top = y
             if "day" in message:
                 pill = self.app == "whatsapp"
                 on = theme.received if pill else theme.background
-                label = self.one_line(message["day"], 12, theme.muted, on, px(300), weight=600)
+                label = self.one_line(message["day"].upper() if snap else message["day"], 12, theme.muted, on, px(300), weight=600)
                 y += px(6)
                 if pill:
                     size = (label.width + px(20), label.height + px(10))
@@ -353,13 +425,26 @@ class ChatView:
                     y += px(5)
                 placed.append((label, (self.width - label.width) // 2, y))
                 y += label.height + px(14 if pill else 9)
-            if self.params["group"] and not mine and first:
+            color = SNAP_ME if mine else snap_colors[senders.index(message["from"]) % len(snap_colors)]
+            if snap and first:
+                label = self.one_line(message["from"].upper(), 12, color, theme.background, px(270), weight=800)
+                placed.append((label, px(11), y))
+                if time is not None:
+                    stamp = self.text(time, 11, theme.muted, theme.background, weight=500)
+                    placed.append((stamp, self.width - px(11) - stamp.width, y + (label.height - stamp.height) // 2))
+                y += label.height + px(8)
+            elif self.params["group"] and not mine and first:
                 color = SENDER_COLORS[senders.index(message["from"]) % len(SENDER_COLORS)]
                 label = self.one_line(message["from"], 12, color, theme.background, px(280), weight=600)
                 placed.append((label, px(20), y))
                 y += label.height + px(3)
             body, margin, box = self._body(message, mine, last if self.app == "imessage" else first, time)
-            x = self.width - px(14) - body.width + margin if mine else px(14) - margin
+            if snap:
+                x = px(20)
+                line_top = y if first else y - gap
+                placed.append((Image.new("RGBA", (px(2), y + body.height - line_top), color), px(11), line_top))
+            else:
+                x = self.width - px(14) - body.width + margin if mine else px(14) - margin
             placed.append((body, x, y))
             media_box = (x + box[0], y + box[1], x + box[2], y + box[3]) if box else None
             y += body.height

@@ -1,0 +1,35 @@
+format: chat/v1
+theme: snapchat
+contact: Alex
+clock: "5:08"
+output: render/examples/chat_snapchat.mp4
+messages:
+  - from: Alex
+    day: Today
+    time: 4:52 PM
+    text: you will not believe what just happened
+  - from: Alex
+    media: media/examples/vertical_video.mp4
+    open: true
+    start: 0
+    end: 3
+  - from: me
+    time: 4:54 PM
+    text: wait what
+  - from: me
+    text: it never did that for me
+  - from: me
+    text: how did you even get it running?
+  - from: Alex
+    time: 4:55 PM
+    text: I just restarted it once and now everything on the whole board is green 😂
+  - from: Alex
+    media: media/examples/image.jpeg
+    open: true
+    show: 2
+  - from: me
+    time: 5:01 PM
+    text: ok that is actually impressive
+  - from: me
+    time: 5:07 PM
+    text: teach me 🙏

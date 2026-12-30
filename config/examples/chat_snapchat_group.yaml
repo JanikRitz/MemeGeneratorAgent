@@ -1,0 +1,33 @@
+format: chat/v1
+theme: snapchat
+dark: true
+contact: Release Crew
+clock: "23:41"
+output: render/examples/chat_snapchat_group.mp4
+messages:
+  - from: Alex
+    day: Yesterday
+    time: "22:10"
+    text: who is still online
+  - from: Sam
+    text: unfortunately me
+  - from: me
+    time: "22:12"
+    text: same
+  - from: Sam
+    time: "22:15"
+    media: media/examples/vertical_image.png
+    text: look at this view though
+    open: true
+    show: 2
+  - from: Alex
+    day: Today
+    time: "23:38"
+    media: media/examples/video.mp4
+    open: true
+    start: 0
+    end: 3
+    backdrop: black
+  - from: me
+    time: "23:40"
+    text: ok we are definitely doing this again tomorrow 🔥

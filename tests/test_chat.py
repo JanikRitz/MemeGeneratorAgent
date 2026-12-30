@@ -67,10 +67,13 @@ class ChatRenderingTests(unittest.TestCase):
         params = {**job.model_dump(include={"theme", "dark", "clock", "backdrop", "speed", "width", "height"}),
                   "avatar": None, "contact": "Alex", "group": False,
                   "messages": [message.model_dump(exclude_none=True, by_alias=True) for message in job.messages]}
+        for message in params["messages"]:
+            if "media" in message:
+                message["media"] = int(message["media"])
         return chat_renderer.ChatView(params, list(stills), set())
 
     def test_every_message_is_visible_when_the_chat_rests_on_it(self):
-        for theme in ("imessage", "whatsapp"):
+        for theme in ("imessage", "whatsapp", "snapchat"):
             with self.subTest(theme=theme):
                 view = self.view([{"from": "me" if index % 2 else "Alex", "text": f"message {index} " * 6} for index in range(20)], theme=theme)
                 segments = view.timeline(lambda message: 1)
@@ -81,6 +84,22 @@ class ChatRenderingTests(unittest.TestCase):
                 for item, segment in zip(view.items, holds):
                     self.assertGreaterEqual(item.top, segment.scroll - 1)
                     self.assertLessEqual(item.bottom, segment.scroll + view.view_height + 1)
+
+    def test_snapchat_lines_follow_sender_blocks(self):
+        view = self.view([
+            {"from": "Alex", "text": "one", "time": "4:54 PM"}, {"from": "Alex", "media": "0"},
+            {"from": "me", "text": "two"}, {"from": "me", "text": "three", "time": "4:59 PM"},
+        ], stills=[Image.new("RGB", (90, 160), "#00ff00")], theme="snapchat")
+        x = view.px(11)
+        blue, red = (14, 173, 255), (242, 60, 87)
+        first, media, mine, later = view.items
+        for y in range(first.bottom - 5, media.bottom):
+            self.assertEqual(view.content.getpixel((x, y)), blue)
+        for item in (mine, later):
+            self.assertEqual(view.content.getpixel((x, item.bottom - 2)), red)
+            self.assertEqual(view.content.getpixel((x, item.top - 3)), (255, 255, 255))
+        self.assertEqual(media.media_box[0], view.px(20))
+        self.assertEqual(view.content.getpixel((media.media_box[0] + 20, media.media_box[1] + 20)), (0, 255, 0))
 
     def test_opened_media_uses_the_requested_backdrop(self):
         still = Image.new("RGB", (160, 90), (200, 40, 40))

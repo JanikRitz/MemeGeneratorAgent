@@ -21,7 +21,7 @@ class ChatMessage(Model):
     show: Positive | None = Field(None, description="Seconds an opened image stays on screen")
     mute: bool = False
     backdrop: Literal["blur", "black"] | None = None
-    time: Nonempty | None = Field(None, description="Time shown in WhatsApp bubbles; later messages inherit it")
+    time: Nonempty | None = Field(None, description="Time shown by WhatsApp and Snapchat; later messages inherit it")
     day: Nonempty | None = Field(None, description="Centered date or time label above this message")
     pause: Nonnegative | None = Field(None, description="Seconds to rest on this message instead of the reading time")
 
@@ -38,7 +38,7 @@ class ChatMessage(Model):
 
 class ChatJob(Model):
     format: Literal["chat/v1"]
-    theme: Literal["imessage", "whatsapp"] = "imessage"
+    theme: Literal["imessage", "whatsapp", "snapchat"] = "imessage"
     output: Nonempty
     messages: Annotated[list[ChatMessage], Field(min_length=1)]
     contact: Nonempty | None = Field(None, description="Name in the header; defaults to the first sender other than 'me'")
