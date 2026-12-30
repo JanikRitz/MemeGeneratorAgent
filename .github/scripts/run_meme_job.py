@@ -6,22 +6,22 @@ import logging
 import sys
 from pathlib import Path
 from time import perf_counter
-from typing import Any
 
 from tqdm import tqdm
 from tqdm.contrib.logging import logging_redirect_tqdm
 
 from compact_compiler import CompactCompiler
 from compact_jobs import CompactJob, Presets, validate_job
+from job_files import find_job_files, load_job_file
 from MemeEngine import MemeEngine
 from plan_executor import PlanExecutor
 
 
 def build_arg_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Run compact meme/v1 jobs from JSON.")
-    parser.add_argument("config_path", nargs="?", help="Path to JSON config or directory (positional)")
-    parser.add_argument("--config", help="Path to JSON config or directory")
-    parser.add_argument("--presets", type=Path, help="Path to JSON style and quality preset overrides")
+    parser = argparse.ArgumentParser(description="Run compact meme/v1 jobs from JSON or YAML.")
+    parser.add_argument("config_path", nargs="?", help="Path to a JSON/YAML job or directory (positional)")
+    parser.add_argument("--config", help="Path to a JSON/YAML job or directory")
+    parser.add_argument("--presets", type=Path, help="Path to JSON/YAML style and quality preset overrides")
     parser.add_argument("--project-root", type=Path, default=Path.cwd(), help="Base directory for relative paths (defaults to the current working directory)")
     parser.add_argument("--example", help="Select a named job from a compact example catalog")
     mode = parser.add_mutually_exclusive_group()
@@ -40,11 +40,6 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--video-crf", type=int, help="Override video CRF/CQ quality parameter globally")
     parser.add_argument("--video-preset", help="Override video encoding preset globally (e.g. fast, medium, slow, p4)")
     return parser
-
-
-def load_config_file(config_path: Path) -> dict[str, Any]:
-    with config_path.open("r", encoding="utf-8") as handle:
-        return json.load(handle)
 
 
 def main() -> None:
@@ -84,9 +79,9 @@ def run_jobs(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
     if not config_arg:
         parser.error("Provide --config <path> or a positional config path")
     config_path = Path(config_arg)
-    config_files = sorted(config_path.glob("*.json")) if config_path.is_dir() else [config_path]
+    config_files = find_job_files(config_path) if config_path.is_dir() else [config_path]
     if not config_files:
-        parser.error(f"No JSON config files found in {config_path}")
+        parser.error(f"No JSON or YAML jobs found in {config_path}")
     if args.expand and len(config_files) > 1:
         parser.error("--expand requires one config file")
     project_root = args.project_root.resolve()
@@ -96,7 +91,7 @@ def run_jobs(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
     if args.presets:
         preset_path = args.presets if args.presets.is_absolute() else project_root / args.presets
         try:
-            presets = Presets.model_validate(load_config_file(preset_path))
+            presets = Presets.model_validate(load_job_file(preset_path))
         except Exception as exc:
             parser.error(f"Invalid --presets file {preset_path}: {str(exc).strip() or repr(exc)}")
     cache_dir = args.cache_dir or Path(".meme-cache")
@@ -110,7 +105,7 @@ def run_jobs(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
         try:
             if report_progress:
                 logger.info("Job %s: loading and validating", config_file)
-            config = load_config_file(config_file)
+            config = load_job_file(config_file)
             if args.example:
                 examples = {**config.get("examples", {}), **config.get("additional_examples", {})}
                 if args.example not in examples:
