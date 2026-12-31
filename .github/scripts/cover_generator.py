@@ -1,13 +1,17 @@
 from __future__ import annotations
 
 import argparse
+import http.client
+import io
 import shutil
 import subprocess
 import tempfile
+import urllib.error
+import urllib.request
 from pathlib import Path
 from typing import Callable
 
-from PIL import Image, ImageColor, ImageDraw, ImageFilter, ImageFont
+from PIL import Image, ImageColor, ImageDraw, ImageFilter, ImageFont, UnidentifiedImageError
 
 import fonts
 
@@ -56,20 +60,74 @@ def fit_size(
 
 
 def subject_layout(
-    image_size: tuple[int, int], cover_size: tuple[int, int], margin: int, title_bottom: int
+    image_size: tuple[int, int], cover_size: tuple[int, int], margin: int
 ) -> tuple[tuple[int, int], tuple[int, int]]:
     image_width, image_height = image_size
     width, height = cover_size
-    free_top = title_bottom + margin
-    free_height = height - margin - free_top
-    if min(image_width, image_height, width, height, free_height) <= 0 or margin < 0:
-        raise ValueError("subject layout requires positive dimensions and space below the title")
-    subject_height = max(1, min(round(height * 0.70), free_height))
+    if min(image_width, image_height, width, height) <= 0 or margin < 0 or margin >= height:
+        raise ValueError("subject layout requires positive dimensions and a valid bottom margin")
+    subject_height = max(1, height - margin)
     subject_width = max(1, round(image_width * subject_height / image_height))
-    # Height drives the layout; wide subjects can extend past the side edges.
     return (subject_width, subject_height), (
-        (width - subject_width) // 2, free_top + (free_height - subject_height) // 2
+        (width - subject_width) // 2, height - margin - subject_height
     )
+
+
+def gradient_background(size: tuple[int, int], color: str) -> Image.Image:
+    width, height = size
+    if width <= 0 or height <= 0:
+        raise ValueError("background dimensions must be positive")
+    base = ImageColor.getrgb(color)[:3]
+    image = Image.new("RGB", size)
+    draw = ImageDraw.Draw(image)
+    for y in range(height):
+        amount = y / max(1, height - 1)
+        factor = 1.09 - 0.12 * amount
+        row_color = tuple(max(0, min(255, round(channel * factor))) for channel in base)
+        draw.line((0, y, width - 1, y), fill=row_color)
+    return image
+
+
+def load_performer_image(url: str, timeout: float = 10) -> Image.Image:
+    with urllib.request.urlopen(url, timeout=timeout) as response:
+        image_data = response.read()
+    with Image.open(io.BytesIO(image_data)) as image:
+        image.load()
+        image = image.convert("RGBA")
+    side = min(image.size)
+    left = (image.width - side) // 2
+    top = (image.height - side) // 2
+    square = image.crop((left, top, left + side, top + side))
+    rounded = square.resize((256, 256), Image.Resampling.LANCZOS)
+    mask = Image.new("L", rounded.size, 0)
+    ImageDraw.Draw(mask).ellipse((0, 0, 255, 255), fill=255)
+    rounded.putalpha(mask)
+    return rounded
+
+
+def _alpha_composite_clipped(base: Image.Image, overlay: Image.Image, position: tuple[int, int]) -> None:
+    x, y = position
+    left, top = max(0, x), max(0, y)
+    right, bottom = min(base.width, x + overlay.width), min(base.height, y + overlay.height)
+    if left >= right or top >= bottom:
+        return
+    visible = overlay.crop((left - x, top - y, right - x, bottom - y))
+    base.alpha_composite(visible, (left, top))
+
+
+def _draw_shadow_text(
+    image: Image.Image,
+    text: str,
+    position: tuple[int, int],
+    font: ImageFont.ImageFont,
+    fill: str,
+) -> None:
+    shadow = Image.new("RGBA", image.size, (0, 0, 0, 0))
+    draw = ImageDraw.Draw(shadow)
+    x, y = position
+    draw.text((x + 5, y + 6), text, font=font, fill="#000000", stroke_width=max(1, font.size // 28))
+    image.alpha_composite(shadow.filter(ImageFilter.GaussianBlur(max(3, font.size // 20))))
+    ImageDraw.Draw(image).text(position, text, font=font, fill=fill)
 
 
 def wrap_text(draw: ImageDraw.ImageDraw, text: str, font: ImageFont.ImageFont, max_width: int) -> list[str]:
@@ -240,12 +298,12 @@ def generate_covers(
     title_line: str,
     title_line2: str | None,
     title_accent: str,
-    starring: str,
+    starring: list[str],
+    performer_images: list[str],
     synopsis: str,
     no_cutout: bool = False,
 ) -> None:
     width, height = size
-    bg = ImageColor.getrgb(background)
     accent = ImageColor.getrgb(title_accent)
     with Image.open(frame_path) as source:
         subject = _cutout(source.convert("RGBA"), no_cutout)
@@ -254,8 +312,13 @@ def generate_covers(
         raise ValueError("subject cutout is empty")
     subject = subject.crop(subject_bounds)
 
+    if not starring or any(not name.strip() for name in starring):
+        raise ValueError("provide at least one nonempty performer name")
+    if len(performer_images) > len(starring):
+        raise ValueError("provide no more performer images than performer names")
+
     margin = round(min(width, height) * MARGIN_RATIO)
-    front = Image.new("RGBA", size, (*bg[:3], 255))
+    front = gradient_background(size, background).convert("RGBA")
     draw = ImageDraw.Draw(front)
     title_margin = round(width * 0.035)
     title_font, title_family, _ = _fit_font(
@@ -263,12 +326,15 @@ def generate_covers(
         lambda font_size: load_font(font_size, heavy=True), draw,
     )
     title_box = draw.textbbox((0, 0), title_line, font=title_font)
-    title_bottom = title_margin + title_box[3] - title_box[1]
-    subject_size, (left, top) = subject_layout(subject.size, size, margin, title_bottom)
+    subject_size, (left, top) = subject_layout(subject.size, size, margin)
     subject = subject.resize(subject_size, Image.Resampling.LANCZOS)
-    front.alpha_composite(subject, (left, top))
+    _alpha_composite_clipped(front, subject, (left, top))
     title_x = (width - (title_box[2] - title_box[0])) // 2 - title_box[0]
-    draw.text((title_x, title_margin - title_box[1]), title_line, font=title_font, fill=accent)
+    _draw_shadow_text(
+        front, title_line, (title_x, title_margin - title_box[1]), title_font,
+        "#" + "".join(f"{channel:02x}" for channel in accent),
+    )
+    draw = ImageDraw.Draw(front)
     used_fonts = [title_family]
 
     if title_line2:
@@ -297,21 +363,62 @@ def generate_covers(
     out_front.parent.mkdir(parents=True, exist_ok=True)
     front.convert("RGB").save(out_front, format="PNG")
 
-    back = Image.new("RGB", size, bg[:3])
+    back = gradient_background(size, background)
     draw = ImageDraw.Draw(back)
     back_margin = round(width * 0.075)
-    star_loader = lambda font_size: load_font(font_size, bold=True, italic=True)
-    star_font, star_family, _ = _fit_font(
-        f"Starring: {starring}", width - 2 * back_margin, round(width * 0.06), star_loader, draw
-    )
-    star_lines = wrap_text(draw, f"Starring: {starring}", star_font, width - 2 * back_margin)
-    _draw_centered_lines(
-        draw, star_lines, star_font, height - margin - star_font.size, width, "#ffffff",
-        stroke_width=max(1, star_font.size // 32), stroke_fill="#17213f",
-        spacing=max(3, star_font.size // 9),
-    )
+    loaded_images: list[Image.Image | None] = []
+    for index, name in enumerate(starring):
+        if index >= len(performer_images):
+            loaded_images.append(None)
+            continue
+        url = performer_images[index]
+        try:
+            loaded_images.append(load_performer_image(url, timeout=10))
+        except (
+            OSError, ValueError, urllib.error.URLError, UnidentifiedImageError, http.client.HTTPException
+        ) as exc:
+            print(f"Warning: could not load performer image for {name!r} from {url!r}: {exc}")
+            loaded_images.append(None)
 
-    synopsis_area = round(height * 0.30)
+    column_width = (width - 2 * back_margin) / len(starring)
+    name_loader = lambda font_size: load_font(font_size, bold=True, italic=True)
+    performer_fonts: list[tuple[ImageFont.ImageFont, str]] = []
+    for name in starring:
+        performer_fonts.append(_fit_font(
+            name, max(1, round(column_width - 12)), round(width * 0.043), name_loader, draw
+        )[:2])
+    name_height = max(font.size for font, _ in performer_fonts)
+    avatar_size = min(round(width * 0.16), max(1, round(column_width * 0.72))) if any(loaded_images) else 0
+    heading_font, heading_family, _ = _fit_font(
+        "Starring:", width - 2 * back_margin, round(width * 0.045),
+        name_loader, draw,
+    )
+    gap = max(8, round(width * 0.018))
+    credits_height = margin + name_height + gap + (avatar_size + gap if avatar_size else 0) + heading_font.size
+    credits_top = height - credits_height
+    heading_center = credits_top + heading_font.size // 2
+    _draw_centered_lines(
+        draw, ["Starring:"], heading_font, heading_center, width, "#ffffff",
+        stroke_width=max(1, heading_font.size // 32), stroke_fill="#17213f",
+    )
+    avatars_top = credits_top + heading_font.size + gap
+    if avatar_size:
+        for index, image in enumerate(loaded_images):
+            if image is not None:
+                image = image.resize((avatar_size, avatar_size), Image.Resampling.LANCZOS)
+                center_x = round(back_margin + (index + 0.5) * column_width)
+                back.paste(image, (center_x - avatar_size // 2, avatars_top), image)
+    names_center = height - margin - name_height // 2
+    for index, (name, (name_font, _)) in enumerate(zip(starring, performer_fonts)):
+        center_x = round(back_margin + (index + 0.5) * column_width)
+        name_width = _text_width(draw, name, name_font)
+        draw.text(
+            (center_x - name_width // 2, names_center - name_font.size // 2),
+            name, font=name_font, fill="#ffffff", stroke_width=max(1, name_font.size // 32),
+            stroke_fill="#17213f",
+        )
+
+    synopsis_area = max(1, credits_top - 2 * margin)
     synopsis_size = round(width * 0.047)
     synopsis_font, synopsis_family = load_font(synopsis_size)
     synopsis_lines = wrap_text(draw, synopsis, synopsis_font, width - 2 * back_margin)
@@ -321,13 +428,17 @@ def generate_covers(
     ):
         synopsis_font, synopsis_family = load_font(synopsis_font.size - 2)
         synopsis_lines = wrap_text(draw, synopsis, synopsis_font, width - 2 * back_margin)
+    synopsis_center = credits_top // 2
     _draw_centered_lines(
-        draw, synopsis_lines, synopsis_font, height // 2, width, "#ffffff",
+        draw, synopsis_lines, synopsis_font, synopsis_center, width, "#ffffff",
         spacing=max(4, synopsis_font.size // 5),
     )
     out_back.parent.mkdir(parents=True, exist_ok=True)
     back.save(out_back, format="PNG")
-    print(f"Fonts used: title={', '.join(dict.fromkeys(used_fonts))}, back={star_family}, synopsis={synopsis_family}")
+    print(
+        f"Fonts used: title={', '.join(dict.fromkeys(used_fonts))}, "
+        f"credits={heading_family}, synopsis={synopsis_family}"
+    )
     print(f"Front cover: {out_front}")
     print(f"Back cover: {out_back}")
 
@@ -351,7 +462,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--title-line", required=True, action=_OnceAction)
     parser.add_argument("--title-line2", action=_OnceAction)
     parser.add_argument("--title-accent", default="#e8a33d")
-    parser.add_argument("--starring", required=True)
+    parser.add_argument("--starring", required=True, action="append", help="Performer name; repeat for multiple performers")
+    parser.add_argument(
+        "--performer-image", action="append", default=[],
+        help="Performer image URL paired by order with --starring; repeat as needed",
+    )
     parser.add_argument("--synopsis", required=True)
     parser.add_argument("--no-cutout", action="store_true", help="Keep the rectangular video frame")
     return parser
@@ -370,7 +485,8 @@ def main() -> None:
                 frame_path, args.out_front, args.out_back,
                 size=args.size, background=args.bg, title_line=args.title_line,
                 title_line2=args.title_line2, title_accent=args.title_accent,
-                starring=args.starring, synopsis=args.synopsis, no_cutout=args.no_cutout,
+                starring=args.starring, performer_images=args.performer_image,
+                synopsis=args.synopsis, no_cutout=args.no_cutout,
             )
         except (OSError, RuntimeError, ValueError) as exc:
             parser.error(str(exc))

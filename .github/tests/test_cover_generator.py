@@ -8,7 +8,15 @@ from PIL import Image, ImageDraw, ImageFont
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
 import cover_generator
-from cover_generator import fit_size, parse_size, parse_video_crop, subject_layout, wrap_text
+from cover_generator import (
+    fit_size,
+    gradient_background,
+    load_performer_image,
+    parse_size,
+    parse_video_crop,
+    subject_layout,
+    wrap_text,
+)
 
 
 def test_parse_size_and_reject_invalid_dimensions():
@@ -41,19 +49,65 @@ def test_wrap_text_respects_width_and_keeps_explicit_paragraph_breaks():
 
 
 def test_subject_layout_uses_height_and_centers_below_title():
-    (width, height), (left, top) = subject_layout((960, 540), (1240, 1754), 68, 180)
-    assert height == round(1754 * 0.70)
+    (width, height), (left, top) = subject_layout((960, 540), (1240, 1754), 68)
+    assert height == 1754 - 68
     assert width / height == pytest.approx(960 / 540, abs=0.001)
     assert left + width / 2 == pytest.approx(1240 / 2, abs=1)
-    assert top >= 180 + 68
-    assert top + height <= 1754 - 68
-    assert top + height / 2 == pytest.approx((180 + 68 + 1754 - 68) / 2, abs=1)
-
-
-def test_subject_layout_limits_height_to_free_space():
-    (_, height), (_, top) = subject_layout((200, 400), (1240, 1754), 68, 600)
-    assert top == 668
+    assert top == 0
     assert top + height == 1754 - 68
+
+
+def test_gradient_is_slightly_lighter_at_top():
+    image = gradient_background((2, 3), "#2b3a67")
+    assert image.getpixel((0, 0)) == (47, 63, 112)
+    assert image.getpixel((0, 2)) == (42, 56, 100)
+    assert image.getpixel((0, 0)) == image.getpixel((1, 0))
+    assert image.getpixel((0, 2)) == image.getpixel((1, 2))
+
+
+def test_performer_image_is_center_cropped_and_circular(monkeypatch):
+    import io
+    import urllib.request
+
+    source = Image.new("RGB", (40, 20), "red")
+    buffer = io.BytesIO()
+    source.save(buffer, format="PNG")
+
+    class Response:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self):
+            return buffer.getvalue()
+
+    monkeypatch.setattr(urllib.request, "urlopen", lambda url, timeout: Response())
+    result = load_performer_image("http://example.test/portrait", timeout=10)
+    assert result.size == (256, 256)
+    assert result.getpixel((128, 128))[3] == 255
+    assert result.getpixel((0, 0))[3] == 0
+
+
+def test_failed_performer_image_falls_back_to_credits_text(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        cover_generator, "load_performer_image", lambda url, timeout: (_ for _ in ()).throw(OSError("offline"))
+    )
+    monkeypatch.setattr(
+        cover_generator, "load_font",
+        lambda size, **kwargs: (ImageFont.load_default(size=size), "Test font"),
+    )
+    frame = tmp_path / "frame.png"
+    Image.new("RGB", (320, 180), "gray").save(frame)
+    cover_generator.generate_covers(
+        frame, tmp_path / "front.png", tmp_path / "back.png",
+        size=(320, 500), background="#2b3a67", title_line="Title",
+        title_line2=None, title_accent="#e8a33d", starring=["Actor"],
+        performer_images=["http://example.test/portrait"], synopsis="A synopsis.",
+        no_cutout=True,
+    )
+    assert (tmp_path / "back.png").is_file()
 
 
 def test_back_synopsis_is_centered_and_starring_stays_at_bottom(tmp_path, monkeypatch):
@@ -74,7 +128,8 @@ def test_back_synopsis_is_centered_and_starring_stays_at_bottom(tmp_path, monkey
     cover_generator.generate_covers(
         frame, tmp_path / "front.png", tmp_path / "back.png",
         size=(1240, 1754), background="#2b3a67", title_line="Title",
-        title_line2=None, title_accent="#e8a33d", starring="Actor",
-        synopsis="A short synopsis.", no_cutout=True,
+        title_line2=None, title_accent="#e8a33d", starring=["Actor"],
+        performer_images=[], synopsis="A short synopsis.", no_cutout=True,
     )
-    assert centers == [1754 - 68 - round(1240 * 0.06), 1754 // 2]
+    assert centers[0] > centers[1]
+    assert centers[1] == 777
