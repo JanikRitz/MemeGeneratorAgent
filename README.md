@@ -196,6 +196,69 @@ Set the connection first:
 
 To find IDs, use `find_stash_scene.py`, `find_hydrus_file.py` or `get_stash_scene_info.py` in `.github/scripts/`. Run any of them with `--help`.
 
+## Cover jobs
+
+Render a YAML job with `.venv/Scripts/python.exe .github/scripts/run_cover_job.py --job path/to/CoverName/cover.yaml`.
+It writes `CoverName_front.png` and `CoverName_back.png` beside the job, and optionally copies
+them to `release_dir`. Relative paths are relative to the job folder. `video_crop` and
+`head_region` use `WxH:X:Y` in cropped-frame pixels; `head_region` overrides the estimated
+ellipse used to place the subject's head in front of `head-pass` text.
+
+```yaml
+video: 'C:/Videos/captioned.mp4'
+at: 10
+size: 1240x1754
+bg: '#2b3a67'
+video_crop: '960x540:0:0'
+title_blocks:
+  - text: 'My title'
+    y: '20%'
+    layer: head-pass
+    style:
+      fill: gradient
+      stops: ['#ffb343', '#ba8231']
+      font_size: '10%'
+      italic: false
+      shadow: true
+      outline: true
+  - text: 'A second line'
+    y: '80%'
+    layer: over-subject
+    style:
+      fill: solid
+      solid: '#ffffff'
+      font_size: '8%'
+      italic: true
+      shadow: true
+      outline: true
+performers:
+  - name: 'Performer Name'
+    image: 'http://localhost:9999/performer/79/image'
+    cutout_export: 'C:/People/Performer_001.png'
+back:
+  synopsis: 'A short synopsis.'
+  synopsis_y: '25%'
+  credits:
+    side_margin: '7.5%'
+    heading_y: '49%'
+    images_top: '52%'
+release_dir: 'C:/Videos'
+```
+
+Block `y` is the top edge as a percentage of cover height; `font_size` is a percentage of
+cover width. Layers render in order `under-subject`, `head-pass`, `over-subject`; blocks
+within a layer follow list order. Gradient stops are evenly spaced. Performer images may be
+local paths or HTTP(S) URLs; each is cut out with rembg, and an existing `cutout_export` is
+never overwritten. Image fetch failures leave text-only credits. `back.synopsis_y` controls
+its centre; if omitted it is centred above the credits. `no_cutout: true` retains the video
+frame. `release_dir`, performer images, exports, and `head_region` are optional.
+
+To update a Stash group's covers, set `STASH_GRAPHQL_ENDPOINT` (and `STASH_API_KEY` if
+needed) and add `--upload-stash <group-id>`. Stash image fields accept HTTP URLs, not local
+file paths: the command temporarily serves only the two generated PNGs on loopback, runs
+`groupUpdate`, and verifies both images by reading them back. The temporary server requires
+Stash to run on the same host.
+
 ## When something goes wrong
 
 | Problem | Fix |

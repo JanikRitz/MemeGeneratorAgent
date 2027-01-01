@@ -89,8 +89,11 @@ def gradient_background(size: tuple[int, int], color: str) -> Image.Image:
 
 
 def load_performer_image(url: str, timeout: float = 10) -> Image.Image:
-    with urllib.request.urlopen(url, timeout=timeout) as response:
-        image_data = response.read()
+    if url.startswith(("http://", "https://")):
+        with urllib.request.urlopen(url, timeout=timeout) as response:
+            image_data = response.read()
+    else:
+        image_data = Path(url).read_bytes()
     with Image.open(io.BytesIO(image_data)) as image:
         image.load()
         image = image.convert("RGBA")
@@ -130,6 +133,8 @@ def _draw_gradient_lines(
     spacing: int,
     outline: int,
     middle_color: tuple[int, int, int] | None = None,
+    stops: list[tuple[int, int, int]] | None = None,
+    shadow_enabled: bool = True,
 ) -> None:
     mask = Image.new("L", image.size, 0)
     draw = ImageDraw.Draw(mask)
@@ -148,16 +153,21 @@ def _draw_gradient_lines(
         y += line_height + spacing
     bottom = max(top + 1, y - spacing)
 
-    shadow = mask.filter(ImageFilter.GaussianBlur(max(3, font.size // 20)))
-    shadow_layer = Image.new("RGBA", image.size, (0, 0, 0, 0))
-    shadow_layer.putalpha(shadow)
-    image.alpha_composite(shadow_layer)
+    if shadow_enabled:
+        shadow = mask.filter(ImageFilter.GaussianBlur(max(3, font.size // 20)))
+        shadow_layer = Image.new("RGBA", image.size, (0, 0, 0, 0))
+        shadow_layer.putalpha(shadow)
+        image.alpha_composite(shadow_layer)
 
     gradient = Image.new("RGBA", image.size, (0, 0, 0, 0))
     gradient_draw = ImageDraw.Draw(gradient)
     for row in range(max(0, top), min(image.height, bottom)):
         amount = (row - top) / max(1, bottom - top - 1)
-        if middle_color is None:
+        if stops:
+            point = amount * (len(stops) - 1)
+            index = min(int(point), len(stops) - 2)
+            start, end, position = stops[index], stops[index + 1], point - index
+        elif middle_color is None:
             start, end, position = top_color, bottom_color, amount
         elif amount <= 0.5:
             start, end, position = top_color, middle_color, amount * 2
@@ -357,9 +367,12 @@ def generate_covers(
     starring: list[str],
     performer_images: list[str],
     synopsis: str,
-    performer_cutout_outputs: list[Path] | None = None,
+    performer_cutout_outputs: list[Path | None] | None = None,
     no_cutout: bool = False,
     head_region: tuple[int, int, int, int] | None = None,
+    title_blocks: list[dict] | None = None,
+    synopsis_y: float | None = None,
+    credits: dict | None = None,
 ) -> None:
     width, height = size
     accent = ImageColor.getrgb(title_accent)
@@ -441,44 +454,81 @@ def generate_covers(
             )
         used_fonts.append(line_family)
 
-    _alpha_composite_clipped(front, subject, (left, top))
-    front.alpha_composite(text_layer)
+    if title_blocks is not None:
+        layers = {key: Image.new("RGBA", size, (0, 0, 0, 0)) for key in
+                  ("under-subject", "head-pass", "over-subject")}
+        for block in title_blocks:
+            style = block["style"]
+            italic = style.get("italic", False)
+            font_size = max(1, round(width * style["font_size"] / 100))
+            font, _, _ = _fit_font(
+                block["text"], width - 2 * title_margin, font_size,
+                lambda n: load_font(n, bold=italic, italic=italic, heavy=not italic), draw,
+            )
+            outline = (max(2, font.size // (30 if italic and style.get("fill") == "gradient" else
+                                              35 if italic else 50)) if style.get("outline", False) else 0)
+            lines = wrap_text(draw, block["text"], font, width - 2 * title_margin)
+            boxes = [draw.textbbox((0, 0), line, font=font, stroke_width=outline) for line in lines]
+            spacing = max(3, font.size // 10) if len(lines) > 1 else 0
+            block_height = sum(box[3] - box[1] for box in boxes) + spacing * (len(lines) - 1)
+            center = round(height * block["y"] / 100) + block_height // 2
+            colors = style.get("stops") if style.get("fill") == "gradient" else [style["solid"]] * 2
+            colors = [ImageColor.getrgb(color)[:3] for color in colors]
+            _draw_gradient_lines(
+                layers[block["layer"]], lines, font, center, colors[0], colors[-1],
+                spacing=spacing, outline=outline, stops=colors, shadow_enabled=style.get("shadow", False),
+            )
+        front.alpha_composite(layers["under-subject"])
+        _alpha_composite_clipped(front, subject, (left, top))
+        front.alpha_composite(layers["head-pass"])
+    else:
+        _alpha_composite_clipped(front, subject, (left, top))
+        front.alpha_composite(text_layer)
     head_layer = Image.new("RGBA", size, (0, 0, 0, 0))
     _alpha_composite_clipped(head_layer, head, (left, top))
     head_mask = head_layer.getchannel("A")
     head_text_overlap = ImageChops.multiply(head_mask, text_layer.getchannel("A"))
     head_layer.putalpha(ImageChops.lighter(head_mask, head_text_overlap))
     front.alpha_composite(head_layer)
-    if title_line2:
+    if title_blocks is not None:
+        front.alpha_composite(layers["over-subject"])
+    elif title_line2:
         front.alpha_composite(subtitle_layer)
     out_front.parent.mkdir(parents=True, exist_ok=True)
     front.convert("RGB").save(out_front, format="PNG")
 
     back = gradient_background(size, background).convert("RGBA")
     draw = ImageDraw.Draw(back)
-    back_margin = round(width * 0.075)
+    credits = credits or {}
+    back_margin = round(width * credits.get("side_margin", 7.5) / 100)
     loaded_images: list[Image.Image | None] = []
     for index, name in enumerate(starring):
-        if index >= len(performer_images):
+        if index >= len(performer_images) or not performer_images[index]:
             loaded_images.append(None)
             continue
         url = performer_images[index]
         try:
             performer = load_performer_image(url, timeout=10)
-            if index < len(performer_cutout_outputs):
-                output_path = performer_cutout_outputs[index]
-                if output_path.exists():
-                    print(f"Performer cutout already exists; keeping it: {output_path}")
-                else:
-                    output_path.parent.mkdir(parents=True, exist_ok=True)
-                    performer.save(output_path, format="PNG")
-                    print(f"Saved performer cutout: {output_path}")
-            loaded_images.append(performer)
         except (
             OSError, ValueError, urllib.error.URLError, UnidentifiedImageError, http.client.HTTPException
         ) as exc:
             print(f"Warning: could not load performer image for {name!r} from {url!r}: {exc}")
             loaded_images.append(None)
+            continue
+        if index < len(performer_cutout_outputs) and performer_cutout_outputs[index] is not None:
+            output_path = performer_cutout_outputs[index]
+            if output_path.exists():
+                print(f"Performer cutout already exists; keeping it: {output_path}")
+            else:
+                output_path.parent.mkdir(parents=True, exist_ok=True)
+                try:
+                    with output_path.open("xb") as handle:
+                        performer.save(handle, format="PNG")
+                except FileExistsError:
+                    print(f"Performer cutout already exists; keeping it: {output_path}")
+                else:
+                    print(f"Saved performer cutout: {output_path}")
+        loaded_images.append(performer)
 
     column_width = (width - 2 * back_margin) / len(starring)
     name_loader = lambda font_size: load_font(font_size, bold=True, italic=True)
@@ -494,10 +544,10 @@ def generate_covers(
     )
     gap = max(8, round(width * 0.018))
     names_top = height - margin - available_name_height
-    avatar_top = round(height * 0.52)
+    avatar_top = round(height * credits.get("images_top", 52) / 100)
     avatar_bottom = names_top - gap
     avatar_area_height = max(1, avatar_bottom - avatar_top)
-    credits_top = round(height * 0.49)
+    credits_top = round(height * credits.get("heading_y", 49) / 100)
     heading_center = credits_top + heading_font.size // 2
     _draw_centered_lines(
         draw, ["Starring:"], heading_font, heading_center, width, "#ffffff",
@@ -532,7 +582,7 @@ def generate_covers(
     ):
         synopsis_font, synopsis_family = load_font(synopsis_font.size - 2)
         synopsis_lines = wrap_text(draw, synopsis, synopsis_font, width - 2 * back_margin)
-    synopsis_center = credits_top // 2
+    synopsis_center = credits_top // 2 if synopsis_y is None else round(height * synopsis_y / 100)
     _draw_centered_lines(
         draw, synopsis_lines, synopsis_font, synopsis_center, width, "#ffffff",
         spacing=max(4, synopsis_font.size // 5),
