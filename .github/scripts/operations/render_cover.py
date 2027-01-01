@@ -10,9 +10,9 @@ from .base import OperationContext, OperationHandler
 from .registry import register_operation
 
 
-def shaded_background(width: int, height: int, color: str) -> Image.Image:
+def shaded_background(width: int, height: int, color: str, shading: list[float]) -> Image.Image:
     base = ImageColor.getrgb(color)[:3]
-    shades = [tuple(min(255, round(channel * factor)) for channel in base) for factor in (1.16, 0.86)]
+    shades = [tuple(min(255, round(channel * factor)) for channel in base) for factor in shading]
     return vertical_gradient(width, height, shades).convert("RGBA")
 
 
@@ -40,7 +40,7 @@ class RenderCoverOperation(OperationHandler):
     name = "render_cover"
 
     def validate(self, params: Dict[str, Any]) -> None:
-        missing = [name for name in ("clip_paths", "width", "height", "background", "pictures", "overlays", "output_path") if name not in params]
+        missing = [name for name in ("clip_paths", "width", "height", "background", "shading", "pictures", "overlays", "output_path") if name not in params]
         if missing:
             raise ValueError(f"Missing required params: {', '.join(missing)}")
 
@@ -48,7 +48,7 @@ class RenderCoverOperation(OperationHandler):
         self.validate(params)
         output = engine.resolve_output_path(params["output_path"])
         size = width, height = params["width"], params["height"]
-        cover = shaded_background(width, height, params["background"])
+        cover = shaded_background(width, height, params["background"], params["shading"])
         pictures = Image.new("RGBA", size, (0, 0, 0, 0))
         for path, picture in zip(params["clip_paths"], params["pictures"]):
             with Image.open(engine.resolve_path(path)) as image:

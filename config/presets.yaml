@@ -1,0 +1,9 @@
+# Loaded for every job. Edit freely; no code changes needed.
+# A --presets file can override these. This file also accepts `styles` and `quality`.
+
+# Cover background brightness from top to bottom: 1 is the job's background color,
+# higher is lighter, lower is darker. Two or more values. Pick one with `shading: <name>`.
+shading:
+  default: [1.26, 0.76]
+  soft: [1.09, 0.97]
+  flat: [1, 1]

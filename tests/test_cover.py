@@ -77,6 +77,18 @@ class CoverTests(unittest.TestCase):
         stash.get_performer_card.side_effect = lambda value: {"id": value, "name": f"P{value}", "image_path": image_path}
         return stash
 
+    def test_shading_comes_from_presets(self):
+        def corners(**fields):
+            presets = Presets.model_validate({"shading": {"mine": [0.5, 1, 2]}})
+            job = cover(background="#404040", back={"output": "back.png", "text": "."}, **fields)
+            compile_cover(CompactCompiler(self.root, self.engine, presets=presets), job).execute(self.engine, release=True, no_cache=True)
+            with Image.open(self.root / "back.png") as image:
+                return image.getpixel((0, 0))[0], image.getpixel((0, 499))[0]
+        self.assertEqual(corners(shading="mine"), (32, 128))
+        self.assertEqual(corners(shading="flat"), (64, 64))
+        with self.assertRaisesRegex(ValueError, "unknown shading 'nope'; available: .*mine"):
+            corners(shading="nope")
+
     def test_group_fills_in_only_what_the_job_leaves_out(self):
         job = cover(group="stash:group:7", back={"output": "back.png"})
         stash = self.stash()

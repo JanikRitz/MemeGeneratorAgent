@@ -116,6 +116,8 @@ class QualityPreset(Model):
 class Presets(Model):
     styles: dict[Nonempty, StylePreset] = Field(default_factory=dict)
     quality: dict[Nonempty, QualityPreset] = Field(default_factory=dict)
+    shading: dict[Nonempty, Annotated[list[Nonnegative], Field(min_length=2)]] = Field(
+        default_factory=dict, description="Cover background brightness from top to bottom; 1 keeps the color")
 
 
 class Step(Model):

@@ -28,9 +28,10 @@ FFmpeg binary MoviePy uses. Catalog fonts and emoji download on first use into
 `.meme-fonts/` (override with `MEME_FONT_DIR`); other fonts must be installed.
 Compact video encoding defaults to `libx264` so an NVIDIA GPU is not required.
 Use `--video-codec`, `--video-crf`, `--video-preset`, and `--threads` for overrides.
-`--config` (or the positional argument) always selects the compact job. To replace
-built-in style/quality presets or add named ones, pass a separate `--presets` JSON
-file, resolved relative to `--project-root`:
+`--config` (or the positional argument) always selects the compact job.
+[config/presets.yaml](../config/presets.yaml) is loaded for every job and holds the cover
+`shading` presets; it accepts `styles` and `quality` too. To override presets for one
+run, pass a separate `--presets` JSON or YAML file, resolved relative to `--project-root`:
 
 ```powershell
 python .github/scripts/run_meme_job.py --config config/examples/video_bottom_text_box.json --presets config/my-presets.json --release

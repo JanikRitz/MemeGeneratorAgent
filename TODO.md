@@ -104,13 +104,70 @@ This document outlines planned improvements for `MemeEngine`, categorized into p
 
 ---
 
-### Cover V2: Segmentation-Based Layers
-- **Goal**: Replace the hand-placed `front.head` oval in `cover/v1` with real outlines, so text can pass behind hair, hands or objects. The oval currently cuts through hair.
-- **Step 1, no new dependency**: `rembg` already includes a `sam` model that accepts a box. Use `front.head` as that box and keep the mask it returns.
-- **Step 2, named parts**: Add a cached `segment` operation that returns one mask per named part (`head`, `person`, `sofa`) from a text-prompted model. Texts then use `behind: [head]` instead of a fixed `layer`, and `front.head` becomes optional.
-- **Step 3, several people**: Separate masks per person, so text can go between them.
-- **Check first**: Model license, download size, CPU speed, and mask quality on hair and motion-blurred frames. Compare candidates on the same few frames before choosing one.
-- **Code to Touch**: `operations/render_cover.py` (`head_mask`), `cover_jobs.py`, and a new operation beside `operations/cutout_media.py`.
+### Cover V2: Segmentation-Based Layers [PLANNED]
+
+**Goal**: Text in `cover/v1` passes behind real outlines (head, hair, arms, one of several people) instead of the hand-placed `front.head` oval, which cuts through hair.
+
+**Target job** (`behind` replaces `layer`; `front.head` is no longer required):
+
+```yaml
+front:
+  subject:
+    input: stash:scene:123
+    steps:
+      - op: frame
+        at: 10
+      - op: cutout
+  parts:                      # only for things without a built-in name
+    guitar: a red guitar      # stage 4
+  texts:
+    - behind: [head, arms]
+      text: |-
+        My title
+```
+
+Built-in names: `subject`, `head` (hair, face and hat), `hair`, `face`, `arms`. Without `behind`, text is in front of everything.
+
+**Facts checked on 2027-01-01**
+- Cutouts use `bria-rmbg` (1.02 GB, non-commercial without a paid license). On the CPU, one takes 12-14 s plus 3.5 s to load the model, and `rembg` reloads it for every cutout.
+- The installed `onnxruntime` is CPU-only although the PC has an RTX 5090 (32 GB).
+
+| Candidate | Finds | Needs | License and limits |
+| --- | --- | --- | --- |
+| SegFormer `segformer_b2_clothes` | Hair, face, hat, arms and clothes, without hints | 110 MB ONNX file, existing runtime | Non-commercial; trained on clothed fashion photos, so bare skin and close-ups are a risk |
+| SAM ViT-B in `rembg` 2.0.91 | Whatever is inside a box | 359 MB, existing runtime | Needs a box; hard-edged masks |
+| Grounding DINO tiny + SAM | Anything named in text | PyTorch and Transformers | Apache 2.0 (Grounding DINO) |
+| SAM 3 | Anything named in text, each instance separately | PyTorch and Transformers, 0.9B parameters | Custom license; Hugging Face login and sharing contact details |
+
+**Stage 0: Choose the model** (throwaway script, nothing merged)
+- Collect 6 frames: long hair, motion blur, close-up, two people, arm across the body, and the Bullys-Tip frame.
+- Compare SegFormer, SAM with the current oval as its box, and SegFormer's head area used as SAM's box. Run each on the original frame and on the cutout.
+- **Done when**: one option gives a usable head on at least 5 of 6 frames without manual hints. Otherwise keep `front.head` as the box for SAM and skip SegFormer.
+
+**Stage 1: Faster cutouts** (independent of stage 0)
+- Reuse one `rembg` session per model within a run, and name the model explicitly so a `rembg` update cannot change it silently. Add the model name to the cache key in `plan_executor.py`.
+- Document `rembg[gpu]` as an optional install; `rembg` picks CUDA by itself when it is available. Check that it works on the RTX 5090.
+- **Done when**: a cover with three cutouts loads the model once, and CPU-only installs still work.
+
+**Stage 2: Part masks**
+- New `operations/segment_media.py`: one picture and one part in, one grayscale mask of the same size out. Multiply it by the cutout's transparency, which keeps the soft hair edge. Cache it per picture, part and model.
+- `render_cover.py`: place masks with the same geometry as their picture, and hide each text where its `behind` masks are. Remove `head_mask` and the three fixed layers. Keep drawing `subject` text before the picture, so its edges stay clean.
+- `cover_jobs.py`: add `behind`, plan one `segment_media` step per distinct part, and pass masks through `clip_paths` so caching and step wiring keep working. Remove `layer`. Keep `head` only as an optional correction.
+- A part that is not found is an error naming the text and the part, never silently ignored.
+- **Done when**: Bullys-Tip renders without `front.head`, and changing only text reuses every mask.
+
+**Stage 3: Visible masks and real backgrounds**
+- Add a panel to the preview that tints each part used, so a wrong mask is obvious before rendering.
+- Support subjects without `cutout`: `behind: [subject]` then puts text between the person and the real background.
+- **Done when**: both are covered by an example job.
+
+**Stage 4: Named objects and several people** (only if stages 2-3 are not enough)
+- Add `parts` with text prompts, and `person-1`, `person-2` from left to right.
+- Choose between SAM 3 and Grounding DINO + SAM. Keep PyTorch an optional install that is imported only when a job uses `parts`.
+
+**Tests**: fake masks for layer order, alignment after scaling, missing parts, cache reuse, and one model load per run. Real models stay out of the test suite.
+
+**Also update**: README, skill, `docs/compact-format.md`, `cover_front_back.yaml`, and the `rembg` version in `requirements.txt` (`prepare_image`, which encodes a picture once for several SAM boxes, was confirmed in 2.0.91).
 
 ---
 

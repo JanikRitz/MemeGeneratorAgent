@@ -69,6 +69,7 @@ class CoverJob(Model):
     group: GroupReference | None = Field(None, description="Stash group that fills in the back and receives --publish")
     size: Annotated[str, Field(pattern=r"^\d{3,4}x\d{3,4}$")] = "1240x1754"
     background: Nonempty = "#2b3a67"
+    shading: Nonempty = Field("default", description="Background shading preset from config/presets.yaml")
     front: Front | None = None
     back: Back | None = None
     font: Nonempty | None = None
@@ -86,6 +87,8 @@ class CoverJob(Model):
 def compile_cover(compiler: CompactCompiler, job: CoverJob, preview: bool = False, overrides: dict | None = None, stash=None) -> ExecutionPlan:
     width, height = map(int, job.size.split("x"))
     short = min(width, height)
+    if job.shading not in compiler.shading:
+        raise ValueError(f"unknown shading {job.shading!r}; available: {', '.join(compiler.shading)}")
     margin, side_margin, line = round(short * 0.055), round(width * 0.075), round(short * 0.06)
     outputs: dict[str, Path] = {}
     for side in ("front", "back"):
@@ -117,7 +120,7 @@ def compile_cover(compiler: CompactCompiler, job: CoverJob, preview: bool = Fals
         target = outputs[side] if not preview else sheet if len(outputs) == 1 else scratch / f"{side}.png"
         plan.steps.append(PlannedStep(source=side, operation="render_cover", params={
             "output_path": str(target), "clip_paths": images, "width": width, "height": height,
-            "background": job.background, "pictures": pictures, "overlays": overlays, "head": head,
+            "background": job.background, "shading": compiler.shading[job.shading], "pictures": pictures, "overlays": overlays, "head": head,
             **compiler.encoding(job, target.suffix.lower()),
         }))
 

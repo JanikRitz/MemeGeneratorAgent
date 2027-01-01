@@ -237,7 +237,8 @@ Without `group`, give `back` a `text`, `performers` or both. A performer without
 | --- | --- |
 | `group` | Optional Stash group: `stash:group:<id>` |
 | `size` | Width x height in pixels; `1240x1754` by default |
-| `background` | A quoted color; it gets slightly darker towards the bottom |
+| `background` | A quoted color |
+| `shading` | How the background gets darker towards the bottom: `default`, `soft` or `flat`. Change these or add your own in [config/presets.yaml](config/presets.yaml). |
 | `front.subject` | A file, or `input` plus `steps` to edit it first. A video needs a `frame` step. It is scaled to the cover's height. |
 | `front.head` | Oval around the head; needed for `behind-head`. `left`, `right`, `top`, `bottom` are positions on the cover from `0` to `1`. |
 | `front.texts` | Each has `text`, `layer` and any style field |
@@ -271,7 +272,7 @@ steps:
   - op: cutout
 ```
 
-Pictures that already have a transparent background are used as they are, so you can give the saved file to `image` later. The first cutout downloads a model of about 180 MB. Cutouts are slow but cached, so changing only text is quick.
+Pictures that already have a transparent background are used as they are, so you can give the saved file to `image` later. The first cutout downloads a model of about 1 GB (`bria-rmbg`, which needs a paid license for commercial use). Cutouts are slow but cached, so changing only text is quick.
 
 ## Media from Stash or Hydrus
 

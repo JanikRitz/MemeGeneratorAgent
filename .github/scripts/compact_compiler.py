@@ -16,7 +16,9 @@ from compact_jobs import (
     Panel, Presets, Scale, Stack, StashScene, Trim,
 )
 from config_preparation import ConfigPreparationService
+from job_files import load_job_file
 
+PRESETS_FILE = Path(__file__).resolve().parents[2] / "config" / "presets.yaml"
 
 STYLES = {
     "meme": dict(size=40, align="center", at="center", padding=6, stroke=3, stroke_color="#000000", shadow=True, background="transparent", line_height=1.0, indent=0),
@@ -84,6 +86,13 @@ def merge_style(base: dict, override: dict) -> dict:
     return merged
 
 
+def load_project_presets() -> Presets:
+    try:
+        return Presets.model_validate(load_job_file(PRESETS_FILE))
+    except Exception as exc:
+        raise ValueError(f"{PRESETS_FILE}: {exc}") from exc
+
+
 @dataclass
 class Media:
     path: str
@@ -105,12 +114,17 @@ class CompactCompiler:
         self.probe = probe or engine.get_media_info
         self.require_existing_sources = probe is None
         self.media_cache: dict[str, Media] = {}
-        preset_values = presets or Presets()
         self.styles = dict(STYLES)
-        for name, value in preset_values.styles.items():
-            self.styles[name] = merge_style(STYLES.get(name, STYLES["meme"]), value.model_dump(exclude_none=True))
         self.quality = dict(QUALITY)
-        for name, value in preset_values.quality.items():
+        self.shading: dict[str, list[float]] = {}
+        for layer in (load_project_presets(), presets or Presets()):
+            self._apply_presets(layer)
+
+    def _apply_presets(self, presets: Presets) -> None:
+        self.shading.update(presets.shading)
+        for name, value in presets.styles.items():
+            self.styles[name] = merge_style(self.styles.get(name, STYLES["meme"]), value.model_dump(exclude_none=True))
+        for name, value in presets.quality.items():
             profile = self.quality.get(name, {})
             override = value.model_dump(exclude_none=True)
             self.quality[name] = {
