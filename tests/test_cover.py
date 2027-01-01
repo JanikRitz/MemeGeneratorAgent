@@ -52,6 +52,14 @@ class CoverValidationTests(unittest.TestCase):
             with self.subTest(fields=fields), self.assertRaises(ValueError):
                 cover(**fields)
 
+    def test_bottom_margin_bounds(self):
+        for value in (-0.25, 0.5):
+            with self.subTest(bottom_margin=value):
+                cover(front=front(bottom_margin=value))
+        for value in (-0.251, 0.501):
+            with self.subTest(bottom_margin=value), self.assertRaises(ValueError):
+                cover(front=front(bottom_margin=value))
+
 
 @unittest.skipUnless(Path(ARIAL).exists(), "requires Arial")
 class CoverTests(unittest.TestCase):
@@ -188,6 +196,11 @@ class CoverTests(unittest.TestCase):
                 plan = self.compile(cover(front=front(headroom=0.12, **fields)))
                 area = plan.steps[-1].params["pictures"][0]["area"]
                 self.assertEqual(area[3], expected_height)
+        for margin in (-0.1, -0.25):
+            with self.subTest(bottom_margin=margin):
+                plan = self.compile(cover(front=front(headroom=0.12, bottom_margin=margin)))
+                area = plan.steps[-1].params["pictures"][0]["area"]
+                self.assertEqual(area[1] + area[3], 500 - round(margin * 500))
 
     def test_video_subject_needs_a_frame(self):
         from moviepy import ColorClip

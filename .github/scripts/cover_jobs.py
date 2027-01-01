@@ -68,7 +68,7 @@ class Front(Model):
     output: Nonempty
     subject: Source | Branch
     headroom: Annotated[float, Field(ge=0, le=0.5)] = Field(0.0, description="Empty space above the subject, as a share of the cover height")
-    bottom_margin: Annotated[float, Field(ge=0, le=0.5)] | None = Field(None, description="Empty space below the subject, as a share of the cover height; defaults to 0.055")
+    bottom_margin: Annotated[float, Field(ge=-0.25, le=0.5)] | None = Field(None, description="Empty space below the subject, as a share of the cover height; negative values bleed the subject past the bottom edge, growing the picture area below the canvas; defaults to 0.055")
     head: Head | None = None
     segments: Annotated[list[CoverSegment], Field(min_length=1)] | None = None
     texts: list[CoverText] = Field(default_factory=list)
