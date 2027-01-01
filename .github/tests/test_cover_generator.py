@@ -65,8 +65,10 @@ def test_gradient_is_slightly_lighter_at_top():
     assert image.getpixel((0, 2)) == image.getpixel((1, 2))
 
 
-def test_performer_image_is_center_cropped_and_circular(monkeypatch):
+def test_performer_image_is_background_removed_and_cropped(monkeypatch):
     import io
+    import sys
+    from types import SimpleNamespace
     import urllib.request
 
     source = Image.new("RGB", (40, 20), "red")
@@ -83,11 +85,16 @@ def test_performer_image_is_center_cropped_and_circular(monkeypatch):
         def read(self):
             return buffer.getvalue()
 
+    def remove_background(image):
+        cutout = Image.new("RGBA", image.size, (255, 0, 0, 0))
+        ImageDraw.Draw(cutout).ellipse((2, 2, 37, 17), fill=(255, 0, 0, 255))
+        return cutout
+
     monkeypatch.setattr(urllib.request, "urlopen", lambda url, timeout: Response())
+    monkeypatch.setitem(sys.modules, "rembg", SimpleNamespace(remove=remove_background))
     result = load_performer_image("http://example.test/portrait", timeout=10)
-    assert result.size == (256, 256)
-    assert result.getpixel((128, 128))[3] == 255
-    assert result.getpixel((0, 0))[3] == 0
+    assert result.size == (36, 16)
+    assert result.getpixel((18, 8))[3] == 255
 
 
 def test_failed_performer_image_falls_back_to_credits_text(tmp_path, monkeypatch):
@@ -108,6 +115,32 @@ def test_failed_performer_image_falls_back_to_credits_text(tmp_path, monkeypatch
         no_cutout=True,
     )
     assert (tmp_path / "back.png").is_file()
+
+
+def test_performer_cutout_is_saved_only_when_destination_is_missing(tmp_path, monkeypatch):
+    cutout_path = tmp_path / "library" / "performer.png"
+    monkeypatch.setattr(
+        cover_generator, "load_performer_image",
+        lambda url, timeout: Image.new("RGBA", (30, 60), (255, 0, 0, 255)),
+    )
+    monkeypatch.setattr(
+        cover_generator, "load_font",
+        lambda size, **kwargs: (ImageFont.load_default(size=size), "Test font"),
+    )
+    frame = tmp_path / "frame.png"
+    Image.new("RGB", (320, 180), "gray").save(frame)
+    options = dict(
+        size=(320, 500), background="#2b3a67", title_line="Title",
+        title_line2=None, title_accent="#e8a33d", starring=["Actor"],
+        performer_images=["http://example.test/portrait"], synopsis="A synopsis.",
+        performer_cutout_outputs=[cutout_path], no_cutout=True,
+    )
+    cover_generator.generate_covers(frame, tmp_path / "front.png", tmp_path / "back.png", **options)
+    saved = cutout_path.read_bytes()
+    cover_generator.generate_covers(frame, tmp_path / "front.png", tmp_path / "back.png", **options)
+    assert cutout_path.read_bytes() == saved
+    with Image.open(cutout_path) as image:
+        assert image.size == (30, 60)
 
 
 def test_back_synopsis_is_centered_and_starring_stays_at_bottom(tmp_path, monkeypatch):
@@ -132,4 +165,4 @@ def test_back_synopsis_is_centered_and_starring_stays_at_bottom(tmp_path, monkey
         performer_images=[], synopsis="A short synopsis.", no_cutout=True,
     )
     assert centers[0] > centers[1]
-    assert centers[1] == 777
+    assert centers[1] == round(1754 * 0.49) // 2

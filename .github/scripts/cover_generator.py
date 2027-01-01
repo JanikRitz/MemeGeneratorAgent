@@ -11,7 +11,7 @@ import urllib.request
 from pathlib import Path
 from typing import Callable
 
-from PIL import Image, ImageColor, ImageDraw, ImageFilter, ImageFont, UnidentifiedImageError
+from PIL import Image, ImageChops, ImageColor, ImageDraw, ImageFilter, ImageFont, UnidentifiedImageError
 
 import fonts
 
@@ -94,15 +94,19 @@ def load_performer_image(url: str, timeout: float = 10) -> Image.Image:
     with Image.open(io.BytesIO(image_data)) as image:
         image.load()
         image = image.convert("RGBA")
-    side = min(image.size)
-    left = (image.width - side) // 2
-    top = (image.height - side) // 2
-    square = image.crop((left, top, left + side, top + side))
-    rounded = square.resize((256, 256), Image.Resampling.LANCZOS)
-    mask = Image.new("L", rounded.size, 0)
-    ImageDraw.Draw(mask).ellipse((0, 0, 255, 255), fill=255)
-    rounded.putalpha(mask)
-    return rounded
+    try:
+        from rembg import remove as remove_background
+    except ImportError as exc:
+        raise RuntimeError("rembg is required to remove performer image backgrounds") from exc
+    result = remove_background(image)
+    if not isinstance(result, Image.Image):
+        raise RuntimeError("rembg returned an unsupported performer image result")
+    cutout = result.convert("RGBA")
+    alpha = cutout.getchannel("A")
+    bounds = alpha.point(lambda value: 255 if value > 8 else 0).getbbox()
+    if bounds is None:
+        raise ValueError("performer cutout is empty")
+    return cutout.crop(bounds)
 
 
 def _alpha_composite_clipped(base: Image.Image, overlay: Image.Image, position: tuple[int, int]) -> None:
@@ -115,19 +119,47 @@ def _alpha_composite_clipped(base: Image.Image, overlay: Image.Image, position: 
     base.alpha_composite(visible, (left, top))
 
 
-def _draw_shadow_text(
+def _draw_gradient_lines(
     image: Image.Image,
-    text: str,
-    position: tuple[int, int],
+    lines: list[str],
     font: ImageFont.ImageFont,
-    fill: str,
+    center_y: int,
+    top_color: tuple[int, int, int],
+    bottom_color: tuple[int, int, int],
+    *,
+    spacing: int,
+    outline: int,
 ) -> None:
-    shadow = Image.new("RGBA", image.size, (0, 0, 0, 0))
-    draw = ImageDraw.Draw(shadow)
-    x, y = position
-    draw.text((x + 5, y + 6), text, font=font, fill="#000000", stroke_width=max(1, font.size // 28))
-    image.alpha_composite(shadow.filter(ImageFilter.GaussianBlur(max(3, font.size // 20))))
-    ImageDraw.Draw(image).text(position, text, font=font, fill=fill)
+    mask = Image.new("L", image.size, 0)
+    draw = ImageDraw.Draw(mask)
+    boxes = [draw.textbbox((0, 0), line, font=font, stroke_width=outline) for line in lines]
+    heights = [box[3] - box[1] for box in boxes]
+    total_height = sum(heights) + spacing * max(0, len(lines) - 1)
+    y = round(center_y - total_height / 2)
+    top = y
+    for line, box, line_height in zip(lines, boxes, heights):
+        text_width = box[2] - box[0]
+        x = round((image.width - text_width) / 2) - box[0]
+        draw.text(
+            (x, y - box[1]), line, font=font, fill=255,
+            stroke_width=outline, stroke_fill=255,
+        )
+        y += line_height + spacing
+    bottom = max(top + 1, y - spacing)
+
+    shadow = mask.filter(ImageFilter.GaussianBlur(max(3, font.size // 20)))
+    shadow_layer = Image.new("RGBA", image.size, (0, 0, 0, 0))
+    shadow_layer.putalpha(shadow)
+    image.alpha_composite(shadow_layer)
+
+    gradient = Image.new("RGBA", image.size, (0, 0, 0, 0))
+    gradient_draw = ImageDraw.Draw(gradient)
+    for row in range(max(0, top), min(image.height, bottom)):
+        amount = (row - top) / max(1, bottom - top - 1)
+        color = tuple(round(first + (last - first) * amount) for first, last in zip(top_color, bottom_color))
+        gradient_draw.line((0, row, image.width - 1, row), fill=(*color, 255))
+    gradient.putalpha(mask)
+    image.alpha_composite(gradient)
 
 
 def wrap_text(draw: ImageDraw.ImageDraw, text: str, font: ImageFont.ImageFont, max_width: int) -> list[str]:
@@ -301,6 +333,7 @@ def generate_covers(
     starring: list[str],
     performer_images: list[str],
     synopsis: str,
+    performer_cutout_outputs: list[Path] | None = None,
     no_cutout: bool = False,
 ) -> None:
     width, height = size
@@ -316,6 +349,9 @@ def generate_covers(
         raise ValueError("provide at least one nonempty performer name")
     if len(performer_images) > len(starring):
         raise ValueError("provide no more performer images than performer names")
+    performer_cutout_outputs = performer_cutout_outputs or []
+    if len(performer_cutout_outputs) > len(performer_images):
+        raise ValueError("provide no more cutout output paths than performer image URLs")
 
     margin = round(min(width, height) * MARGIN_RATIO)
     front = gradient_background(size, background).convert("RGBA")
@@ -325,16 +361,17 @@ def generate_covers(
         title_line, width - 2 * title_margin, round(width * 0.135),
         lambda font_size: load_font(font_size, heavy=True), draw,
     )
-    title_box = draw.textbbox((0, 0), title_line, font=title_font)
     subject_size, (left, top) = subject_layout(subject.size, size, margin)
     subject = subject.resize(subject_size, Image.Resampling.LANCZOS)
-    _alpha_composite_clipped(front, subject, (left, top))
-    title_x = (width - (title_box[2] - title_box[0])) // 2 - title_box[0]
-    _draw_shadow_text(
-        front, title_line, (title_x, title_margin - title_box[1]), title_font,
-        "#" + "".join(f"{channel:02x}" for channel in accent),
+    text_layer = Image.new("RGBA", size, (0, 0, 0, 0))
+    title_center = round(height * 0.60)
+    title_lines = wrap_text(draw, title_line, title_font, width - 2 * title_margin)
+    _draw_gradient_lines(
+        text_layer, title_lines, title_font, title_center,
+        tuple(min(255, round(channel * 1.10)) for channel in accent),
+        tuple(round(channel * 0.80) for channel in accent),
+        spacing=max(3, title_font.size // 10), outline=max(2, title_font.size // 50),
     )
-    draw = ImageDraw.Draw(front)
     used_fonts = [title_family]
 
     if title_line2:
@@ -344,26 +381,37 @@ def generate_covers(
         while len(line_lines) * round(width * 0.12) > height * 0.34 and line_font.size > 12:
             line_font, line_family = load_font(line_font.size - 2, bold=True, italic=True)
             line_lines = wrap_text(draw, title_line2, line_font, line_width)
-        line_center = top + subject.height // 2
-        shadow = Image.new("RGBA", size, (0, 0, 0, 0))
-        shadow_draw = ImageDraw.Draw(shadow)
-        _draw_centered_lines(
-            shadow_draw, line_lines, line_font, line_center + 5, width, "#000000",
-            stroke_width=max(1, line_font.size // 24), spacing=max(3, line_font.size // 10),
-        )
-        front.alpha_composite(shadow.filter(ImageFilter.GaussianBlur(max(2, line_font.size // 18))))
-        draw = ImageDraw.Draw(front)
-        _draw_centered_lines(
-            draw, line_lines, line_font, line_center, width, "#ffffff",
-            stroke_width=max(2, line_font.size // 30), stroke_fill="#17213f",
-            spacing=max(3, line_font.size // 10),
+        subtitle_layer = Image.new("RGBA", size, (0, 0, 0, 0))
+        _draw_gradient_lines(
+            subtitle_layer, line_lines, line_font, round(height * 0.80),
+            (255, 255, 255), (214, 214, 214),
+            spacing=max(3, line_font.size // 10), outline=max(2, line_font.size // 30),
         )
         used_fonts.append(line_family)
 
+    front.alpha_composite(text_layer)
+    _alpha_composite_clipped(front, subject, (left, top))
+    primary_overlay = Image.new("RGBA", size, (0, 0, 0, 0))
+    _draw_gradient_lines(
+        primary_overlay, title_lines, title_font, title_center,
+        tuple(min(255, round(channel * 1.10)) for channel in accent),
+        tuple(round(channel * 0.80) for channel in accent),
+        spacing=max(3, title_font.size // 10), outline=max(2, title_font.size // 50),
+    )
+    front.alpha_composite(primary_overlay)
+    foreground_subject = Image.new("RGBA", size, (0, 0, 0, 0))
+    _alpha_composite_clipped(foreground_subject, subject, (left, top))
+    crossing_alpha = ImageChops.multiply(
+        foreground_subject.getchannel("A"), primary_overlay.getchannel("A")
+    ).point(lambda value: round(value * 0.28))
+    foreground_subject.putalpha(crossing_alpha)
+    front.alpha_composite(foreground_subject)
+    if title_line2:
+        front.alpha_composite(subtitle_layer)
     out_front.parent.mkdir(parents=True, exist_ok=True)
     front.convert("RGB").save(out_front, format="PNG")
 
-    back = gradient_background(size, background)
+    back = gradient_background(size, background).convert("RGBA")
     draw = ImageDraw.Draw(back)
     back_margin = round(width * 0.075)
     loaded_images: list[Image.Image | None] = []
@@ -373,7 +421,16 @@ def generate_covers(
             continue
         url = performer_images[index]
         try:
-            loaded_images.append(load_performer_image(url, timeout=10))
+            performer = load_performer_image(url, timeout=10)
+            if index < len(performer_cutout_outputs):
+                output_path = performer_cutout_outputs[index]
+                if output_path.exists():
+                    print(f"Performer cutout already exists; keeping it: {output_path}")
+                else:
+                    output_path.parent.mkdir(parents=True, exist_ok=True)
+                    performer.save(output_path, format="PNG")
+                    print(f"Saved performer cutout: {output_path}")
+            loaded_images.append(performer)
         except (
             OSError, ValueError, urllib.error.URLError, UnidentifiedImageError, http.client.HTTPException
         ) as exc:
@@ -387,28 +444,32 @@ def generate_covers(
         performer_fonts.append(_fit_font(
             name, max(1, round(column_width - 12)), round(width * 0.043), name_loader, draw
         )[:2])
-    name_height = max(font.size for font, _ in performer_fonts)
-    avatar_size = min(round(width * 0.16), max(1, round(column_width * 0.72))) if any(loaded_images) else 0
+    available_name_height = max(font.size for font, _ in performer_fonts)
     heading_font, heading_family, _ = _fit_font(
         "Starring:", width - 2 * back_margin, round(width * 0.045),
         name_loader, draw,
     )
     gap = max(8, round(width * 0.018))
-    credits_height = margin + name_height + gap + (avatar_size + gap if avatar_size else 0) + heading_font.size
-    credits_top = height - credits_height
+    names_top = height - margin - available_name_height
+    avatar_top = round(height * 0.52)
+    avatar_bottom = names_top - gap
+    avatar_area_height = max(1, avatar_bottom - avatar_top)
+    credits_top = round(height * 0.49)
     heading_center = credits_top + heading_font.size // 2
     _draw_centered_lines(
         draw, ["Starring:"], heading_font, heading_center, width, "#ffffff",
         stroke_width=max(1, heading_font.size // 32), stroke_fill="#17213f",
     )
-    avatars_top = credits_top + heading_font.size + gap
-    if avatar_size:
-        for index, image in enumerate(loaded_images):
-            if image is not None:
-                image = image.resize((avatar_size, avatar_size), Image.Resampling.LANCZOS)
-                center_x = round(back_margin + (index + 0.5) * column_width)
-                back.paste(image, (center_x - avatar_size // 2, avatars_top), image)
-    names_center = height - margin - name_height // 2
+    for index, image in enumerate(loaded_images):
+        if image is not None:
+            cell_width = max(1, round(column_width - gap))
+            image_size = fit_size(image.size, (cell_width, avatar_area_height), 0)
+            performer = image.resize(image_size, Image.Resampling.LANCZOS)
+            center_x = round(back_margin + (index + 0.5) * column_width)
+            _alpha_composite_clipped(
+                back, performer, (center_x - performer.width // 2, avatar_bottom - performer.height)
+            )
+    names_center = names_top + available_name_height // 2
     for index, (name, (name_font, _)) in enumerate(zip(starring, performer_fonts)):
         center_x = round(back_margin + (index + 0.5) * column_width)
         name_width = _text_width(draw, name, name_font)
@@ -434,7 +495,7 @@ def generate_covers(
         spacing=max(4, synopsis_font.size // 5),
     )
     out_back.parent.mkdir(parents=True, exist_ok=True)
-    back.save(out_back, format="PNG")
+    back.convert("RGB").save(out_back, format="PNG")
     print(
         f"Fonts used: title={', '.join(dict.fromkeys(used_fonts))}, "
         f"credits={heading_family}, synopsis={synopsis_family}"
@@ -467,6 +528,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--performer-image", action="append", default=[],
         help="Performer image URL paired by order with --starring; repeat as needed",
     )
+    parser.add_argument(
+        "--performer-cutout-output", type=Path, action="append", default=[],
+        help="Save a fetched transparent performer cutout here if the file does not exist",
+    )
     parser.add_argument("--synopsis", required=True)
     parser.add_argument("--no-cutout", action="store_true", help="Keep the rectangular video frame")
     return parser
@@ -486,7 +551,8 @@ def main() -> None:
                 size=args.size, background=args.bg, title_line=args.title_line,
                 title_line2=args.title_line2, title_accent=args.title_accent,
                 starring=args.starring, performer_images=args.performer_image,
-                synopsis=args.synopsis, no_cutout=args.no_cutout,
+                synopsis=args.synopsis, performer_cutout_outputs=args.performer_cutout_output,
+                no_cutout=args.no_cutout,
             )
         except (OSError, RuntimeError, ValueError) as exc:
             parser.error(str(exc))
