@@ -5,7 +5,7 @@ import math
 import re
 from html.parser import HTMLParser
 from pathlib import Path
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Sequence, Tuple
 
 from PIL import Image, ImageChops, ImageColor, ImageDraw, ImageFilter, ImageFont
 
@@ -22,7 +22,7 @@ def resolve_font_size(value: Any, width: int, height: int) -> int:
     return int(value)
 
 
-def vertical_gradient(width: int, height: int, colors: List[Tuple[int, int, int]]) -> Image.Image:
+def vertical_gradient(width: int, height: int, colors: Sequence[Tuple[int, int, int]]) -> Image.Image:
     """Blend evenly spaced colors from top to bottom."""
     column = Image.new("RGB", (1, height))
     for y in range(height):

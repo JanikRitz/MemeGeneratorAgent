@@ -19,7 +19,7 @@ from compact_jobs import Presets, validate_job
 from cover_jobs import CoverJob, compile_cover, publish_cover
 from job_files import load_job_file
 from MemeEngine import MemeEngine
-from operations import cutout_media
+from operations import cutout_media, segment_media
 from RichTextRenderer import RichTextRenderer
 from stash_client import StashClient
 
@@ -108,6 +108,50 @@ class CoverTests(unittest.TestCase):
             self.compile(job, stash=self.stash(synopsis="", performers=0))
         with self.assertRaisesRegex(ValueError, "has 9 performers"):
             self.compile(job, stash=self.stash(performers=9))
+
+    def fake_sam(self):
+        def predict(model, path, box):
+            with Image.open(path) as picture:
+                mask = Image.new("L", picture.size, 0)
+            ImageDraw.Draw(mask).rectangle(box, fill=255)
+            return mask
+        return patch.object(segment_media, "predict_box", side_effect=predict)
+
+    def test_segment_covers_only_the_text_behind_it(self):
+        segments = [{"name": "head", "hints": [{"box": [0.4, 0.2, 0.6, 0.8]}]}]
+        behind = {"text": ".", "behind": ["head"], "background": "#ffff00", "color": "#ffff00", "shadow": False}
+        over = {"text": ".", "background": "#0000ff", "color": "#0000ff", "shadow": False}
+        points = ((20, 250), (160, 250), (300, 250), (160, 450))
+        red, yellow, blue = (255, 0, 0), (255, 255, 0), (0, 0, 255)
+        for texts, expected in (([behind], [yellow, red, yellow, yellow]), ([behind, over], [blue] * 4)):
+            with self.fake_sam():
+                self.render(cover(front=front(segments=segments, texts=texts)))
+            with Image.open(self.root / "front.png") as image:
+                self.assertEqual([image.getpixel(point) for point in points], expected)
+
+    def test_changing_text_reuses_the_segment(self):
+        segments = [{"name": name, "hints": [{"box": [0.4, 0.2, 0.6, 0.8]}]} for name in ("head", "unused")]
+        with self.fake_sam() as sam:
+            for text in ("One", "Two"):
+                job = cover(front=front(segments=segments, texts=[{"text": text, "behind": ["head"]}]))
+                self.compile(job).execute(self.engine, release=True)
+            self.assertEqual(sam.call_count, 1)
+
+    def test_segment_mask_follows_the_cutout_and_must_find_something(self):
+        picture = Image.new("RGBA", (100, 100), (255, 0, 0, 0))
+        picture.paste((255, 0, 0, 255), (0, 0, 50, 100))
+        picture.save(self.root / "half.png")
+        params = {"input_path": "half.png", "output_path": str(self.root / "mask.png"), "model": "test"}
+        with self.fake_sam():
+            self.engine.execute("segment_media", {**params, "boxes": [[0.2, 0.2, 0.8, 0.8]]})
+            with Image.open(self.root / "mask.png") as mask:
+                self.assertEqual((mask.size, mask.getpixel((35, 50)), mask.getpixel((65, 50))), ((100, 100), 255, 0))
+            with self.assertRaisesRegex(ValueError, "nothing was found"):
+                self.engine.execute("segment_media", {**params, "boxes": [[0.7, 0.2, 0.9, 0.8]]})
+
+    def test_unknown_segment_hint_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, "unknown front segment"):
+            cover(front=front(texts=[{"text": "Title", "behind": ["face"]}]))
 
     def test_text_layers_stack_around_the_subject_and_head(self):
         colors = {"behind-subject": "#00ff00", "behind-head": "#ffff00", "front": "#0000ff"}

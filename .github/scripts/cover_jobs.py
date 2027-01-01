@@ -12,8 +12,10 @@ from compact_jobs import Appearance, Branch, Cutout, Encoding, Model, Nonempty, 
 from config_preparation import connect_stash
 
 MAX_PERFORMERS = 6
+SAM_MODEL = "sam_vit_h_4b8939"
 
 CoverShare = Annotated[float, Field(ge=-1, le=2)]
+PictureShare = Annotated[float, Field(ge=0, le=1)]
 GroupReference = Annotated[str, Field(pattern=r"^stash:group:\d+$")]
 PerformerReference = Annotated[str, Field(pattern=r"^stash:performer:\d+$")]
 
@@ -21,6 +23,30 @@ PerformerReference = Annotated[str, Field(pattern=r"^stash:performer:\d+$")]
 class CoverText(Appearance):
     text: Text
     layer: Literal["behind-subject", "behind-head", "front"] = "front"
+    behind: Annotated[list[Nonempty], Field(min_length=1)] | None = Field(None, description="Names from front.segments that cover this text")
+
+    @model_validator(mode="after")
+    def behind_or_layer(self):
+        if self.behind and self.layer != "front":
+            raise ValueError("use either behind or layer, not both")
+        return self
+
+
+class CoverSegmentHint(Model):
+    box: Annotated[list[PictureShare], Field(min_length=4, max_length=4)] = Field(
+        description="Left, top, right, bottom of the whole part, as shares of the subject picture after its steps")
+
+    @model_validator(mode="after")
+    def valid_box(self):
+        left, top, right, bottom = self.box
+        if left >= right or top >= bottom:
+            raise ValueError("segment hint box requires left < right and top < bottom")
+        return self
+
+
+class CoverSegment(Model):
+    name: Nonempty
+    hints: Annotated[list[CoverSegmentHint], Field(min_length=1)]
 
 
 class Head(Model):
@@ -42,12 +68,19 @@ class Front(Model):
     output: Nonempty
     subject: Source | Branch
     head: Head | None = None
+    segments: Annotated[list[CoverSegment], Field(min_length=1)] | None = None
     texts: list[CoverText] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def head_for_layer(self):
         if self.head is None and any(text.layer == "behind-head" for text in self.texts):
             raise ValueError("layer behind-head requires front.head")
+        segment_names = {segment.name for segment in self.segments or []}
+        unknown = sorted({name for text in self.texts for name in (text.behind or []) if name not in segment_names})
+        if unknown:
+            raise ValueError(f"unknown front segment(s): {', '.join(unknown)}")
+        if len(segment_names) != len(self.segments or []):
+            raise ValueError("front segment names must be unique")
         return self
 
 
@@ -110,9 +143,9 @@ def compile_cover(compiler: CompactCompiler, job: CoverJob, preview: bool = Fals
     finals = [sheet] if preview else list(outputs.values())
     plan = compiler.plan = ExecutionPlan(output=str(finals[-1]), scratch=str(scratch), outputs=[str(path) for path in finals])
 
-    def overlay(entry: Appearance, style: str, label: str, text: str, area: list[int], layer: str = "front") -> dict:
+    def overlay(entry: Appearance, style: str, label: str, text: str, area: list[int], layer: str = "front", behind: list[str] | None = None) -> dict:
         try:
-            return {**compiler.text(entry, Appearance(style=style)), "text": text, "area": area, "layer": layer}
+            return {**compiler.text(entry, Appearance(style=style)), "text": text, "area": area, "layer": layer, "behind": behind}
         except Exception as exc:
             raise ValueError(f"{label}: {exc}") from exc
 
@@ -142,12 +175,22 @@ def compile_cover(compiler: CompactCompiler, job: CoverJob, preview: bool = Fals
         if media.is_video:
             raise ValueError(f"{label}: is a video; add a frame step to pick one picture")
         head = job.front.head
+        used = {name for text in job.front.texts for name in text.behind or []}
+        masks: dict[str, str] = {}
+        for index, segment in enumerate(job.front.segments or []):
+            if segment.name in used:
+                masks[segment.name] = str(scratch / f"segment-{index}.png")
+                plan.steps.append(PlannedStep(source=f"front.segments[{index}] {segment.name}", operation="segment_media", params={
+                    "input_path": media.path, "output_path": masks[segment.name], "model": SAM_MODEL,
+                    "boxes": [hint.box for hint in segment.hints],
+                }))
         render(
-            "front", [media.path], [{"area": [0, 0, width, height - margin], "fit": "height"}],
-            [overlay(text, "cover-title", f"front.texts[{index}]", text.text, [0, 0, width, height], text.layer)
+            "front", [media.path, *masks.values()], [{"area": [0, 0, width, height - margin], "fit": "height"}],
+            [overlay(text, "cover-title", f"front.texts[{index}]", text.text, [0, 0, width, height], text.layer, text.behind)
              for index, text in enumerate(job.front.texts)],
             [round(head.left * width), round(head.top * height), round(head.right * width), round(head.bottom * height)] if head else None,
         )
+        plan.steps[-1].params["segments"] = list(masks)
 
     if job.back is not None:
         text, performers = job.back.text, job.back.performers

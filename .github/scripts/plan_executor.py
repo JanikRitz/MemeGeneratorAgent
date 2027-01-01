@@ -184,7 +184,7 @@ class PlanExecutor:
                 normalized[key] = {"sha256": self._digest(path), "suffix": path.suffix.lower()}
         if "clip_paths" in normalized:
             normalized["clip_paths"] = [{"sha256": self._digest(Path(path)), "suffix": Path(path).suffix.lower()} for path in normalized["clip_paths"]]
-        if operation == "cutout_media":
+        if operation in {"cutout_media", "segment_media"}:
             normalized["rembg"] = version("rembg")
         fonts = []
         if operation in TEXT_OPERATIONS:

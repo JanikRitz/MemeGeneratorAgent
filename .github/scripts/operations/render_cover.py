@@ -12,7 +12,11 @@ from .registry import register_operation
 
 def shaded_background(width: int, height: int, color: str, shading: list[float]) -> Image.Image:
     base = ImageColor.getrgb(color)[:3]
-    shades = [tuple(min(255, round(channel * factor)) for channel in base) for factor in shading]
+    shades = [(
+        min(255, round(base[0] * factor)),
+        min(255, round(base[1] * factor)),
+        min(255, round(base[2] * factor)),
+    ) for factor in shading]
     return vertical_gradient(width, height, shades).convert("RGBA")
 
 
@@ -55,11 +59,16 @@ class RenderCoverOperation(OperationHandler):
                 pictures.alpha_composite(place_picture(size, image.convert("RGBA"), picture["area"], picture["fit"]))
 
         layers = {name: Image.new("RGBA", size, (0, 0, 0, 0)) for name in ("behind-subject", "behind-head", "front")}
+        mask_paths = params["clip_paths"][len(params["pictures"]):]
+        masks = {name: self._mask(engine.resolve_path(path), size, params["pictures"][0])
+                 for name, path in zip(params.get("segments", []), mask_paths)}
         for overlay in params["overlays"]:
             left, top, area_width, area_height = overlay["area"]
-            layers[overlay["layer"]].alpha_composite(
-                self._text(engine, overlay, width, height, area_width, area_height), (left, top)
-            )
+            text = Image.new("RGBA", size, (0, 0, 0, 0))
+            text.paste(self._text(engine, overlay, width, height, area_width, area_height), (left, top))
+            for name in overlay.get("behind") or []:
+                text.putalpha(ImageChops.multiply(text.getchannel("A"), ImageChops.invert(masks[name])))
+            layers[overlay["layer"]].alpha_composite(text)
         if params.get("head"):
             text = layers["behind-head"]
             visible = ImageChops.invert(head_mask(pictures, params["head"]))
@@ -72,6 +81,13 @@ class RenderCoverOperation(OperationHandler):
             png_compress_level=params.get("png_compress_level"), optimize=params.get("optimize"),
         )
         return str(output)
+
+    @staticmethod
+    def _mask(path: Any, size: tuple[int, int], picture: Dict[str, Any]) -> Image.Image:
+        with Image.open(path) as mask:
+            layer = Image.new("RGBA", mask.size, (0, 0, 0, 0))
+            layer.putalpha(mask.convert("L"))
+        return place_picture(size, layer, picture["area"], picture["fit"]).getchannel("A")
 
     @staticmethod
     def _text(engine: Any, overlay: Dict[str, Any], width: int, height: int, area_width: int, area_height: int) -> Image.Image:

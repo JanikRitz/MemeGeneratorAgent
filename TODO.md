@@ -139,22 +139,29 @@ Built-in names: `subject`, `head` (hair, face and hat), `hair`, `face`, `arms`. 
 | Grounding DINO tiny + SAM | Anything named in text | PyTorch and Transformers | Apache 2.0 (Grounding DINO) |
 | SAM 3 | Anything named in text, each instance separately | PyTorch and Transformers, 0.9B parameters | Custom license; Hugging Face login and sharing contact details |
 
-**Stage 0: Choose the model** (throwaway script, nothing merged)
-- Collect 6 frames: long hair, motion blur, close-up, two people, arm across the body, and the Bullys-Tip frame.
-- Compare SegFormer, SAM with the current oval as its box, and SegFormer's head area used as SAM's box. Run each on the original frame and on the cutout.
-- **Done when**: one option gives a usable head on at least 5 of 6 frames without manual hints. Otherwise keep `front.head` as the box for SAM and skip SegFormer.
+**Stage 0 test results** (7 Stash frames)
+- SegFormer B2 could find the general human area, but it frequently confused skin and clothing, and it missed small/blurred people. Do not use it for V2 masks.
+- SAM ViT-B was usable for a single, large subject, but a tight box still contaminated the mask in the 388 three-person frame and missed the small person in 35441.
+- Quantized SAM ViT-H gave the best close-up, right-side and blurry-woman masks. It kept the subject in 35436 and selected the correct woman in 35438. It took 13-18 s per 960 px CPU frame with one reusable session.
+- None of these models inferred every kept person from a screenshot alone. V2 should keep an explicit visual hint and add one hint per person, not promise text prompts by itself.
+
+**Recommended V2 design**: use SAM ViT-H quantized for interactive person/head masks, with the subject or current oval as the hint. Re-run only when a prompt or source frame changes. Keep BRIA RemBG for the base cutout and use SegFormer only as an optional low-weight "hair/face" experiment, not a base requirement. GPU remains an optional ONNX Runtime provider; CPU is the supported fallback.
+
+**Stage 0: Choose the model**
+- Status: complete for model choice. Evidence is in ignored `render/segmentation-v2/` previews.
+- The first V2 implementation will require a positive hint for every subject, and optional negative hints for a distracting person or background.
 
 **Stage 1: Faster cutouts** (independent of stage 0)
-- Reuse one `rembg` session per model within a run, and name the model explicitly so a `rembg` update cannot change it silently. Add the model name to the cache key in `plan_executor.py`.
+- Done: cutouts name `bria-rmbg` explicitly and load it once per run.
 - Document `rembg[gpu]` as an optional install; `rembg` picks CUDA by itself when it is available. Check that it works on the RTX 5090.
 - **Done when**: a cover with three cutouts loads the model once, and CPU-only installs still work.
 
-**Stage 2: Part masks**
+**Stage 2: Part masks** [IMPLEMENTED with hint boxes; `layer` and `head` still work]
 - New `operations/segment_media.py`: one picture and one part in, one grayscale mask of the same size out. Multiply it by the cutout's transparency, which keeps the soft hair edge. Cache it per picture, part and model.
 - `render_cover.py`: place masks with the same geometry as their picture, and hide each text where its `behind` masks are. Remove `head_mask` and the three fixed layers. Keep drawing `subject` text before the picture, so its edges stay clean.
 - `cover_jobs.py`: add `behind`, plan one `segment_media` step per distinct part, and pass masks through `clip_paths` so caching and step wiring keep working. Remove `layer`. Keep `head` only as an optional correction.
 - A part that is not found is an error naming the text and the part, never silently ignored.
-- **Done when**: Bullys-Tip renders without `front.head`, and changing only text reuses every mask.
+- The box must enclose the whole part. On Bullys-Tip, a box around the head selects face and hair, while a box over the hair selects only hair. Adding excluded points made the result worse, so hints are boxes only.
 
 **Stage 3: Visible masks and real backgrounds**
 - Add a panel to the preview that tints each part used, so a wrong mask is obvious before rendering.
@@ -167,7 +174,9 @@ Built-in names: `subject`, `head` (hair, face and hat), `hair`, `face`, `arms`. 
 
 **Tests**: fake masks for layer order, alignment after scaling, missing parts, cache reuse, and one model load per run. Real models stay out of the test suite.
 
-**Also update**: README, skill, `docs/compact-format.md`, `cover_front_back.yaml`, and the `rembg` version in `requirements.txt` (`prepare_image`, which encodes a picture once for several SAM boxes, was confirmed in 2.0.91).
+**Also update**: README, skill, `docs/compact-format.md` and `cover_front_back.yaml`.
+
+**Package conflict**: `rembg` 2.0.91 needs Pillow 13, but MoviePy 2.2.1 allows only Pillow below 12. A clean install therefore gets `rembg` 2.0.69, which has no `prepare_image`, so each SAM box encodes the picture again.
 
 ---
 

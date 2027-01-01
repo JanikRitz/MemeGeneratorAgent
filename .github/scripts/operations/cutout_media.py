@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from functools import lru_cache
 from typing import Any, Dict
 
 from PIL import Image, ImageOps
@@ -8,12 +9,23 @@ from .base import OperationContext, OperationHandler
 from .registry import register_operation
 
 
-def remove_background(image: Image.Image) -> Image.Image:
+CUTOUT_MODEL = "bria-rmbg"
+
+
+@lru_cache(maxsize=1)
+def cutout_session() -> Any:
     try:
-        from rembg import remove
+        from rembg import new_session
     except ImportError as exc:
         raise RuntimeError("cutout requires rembg; run: uv pip install -r requirements.txt") from exc
-    return remove(image)
+    return new_session(CUTOUT_MODEL)
+
+
+def remove_background(image: Image.Image) -> Image.Image:
+    session = cutout_session()
+    from rembg import remove
+
+    return remove(image, session=session)
 
 
 @register_operation

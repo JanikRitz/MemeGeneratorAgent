@@ -274,6 +274,32 @@ steps:
 
 Pictures that already have a transparent background are used as they are, so you can give the saved file to `image` later. The first cutout downloads a model of about 1 GB (`bria-rmbg`, which needs a paid license for commercial use). Cutouts are slow but cached, so changing only text is quick.
 
+### Put text behind a real outline
+
+`segments` finds the exact outline of a head, arm or person from a box you draw around it. Use it instead of the `front.head` oval:
+
+```yaml
+front:
+  subject:
+    input: stash:scene:123
+    steps:
+      - op: frame
+        at: 10
+      - op: cutout
+  segments:
+    - name: head
+      hints:
+        - box: [0.25, 0.05, 0.75, 0.45]
+  texts:
+    - behind: [head]
+      text: |-
+        The title
+```
+
+`box` is `[left, top, right, bottom]` from `0` to `1`, measured on the subject picture **after its steps**, not on the cover. Draw it around the whole part: a box over only the hair finds only the hair. Several `hints` in one segment are added together. `behind` can list several segments, and replaces `layer` for that text.
+
+The first use downloads the SAM ViT-H model (about 670 MB). It runs on the CPU and takes around 20 seconds per box, then stays cached until the picture or a box changes.
+
 ## Media from Stash or Hydrus
 
 These work anywhere a file path does: `stash:scene:123`, `stash:image:123`, `stash:performer:123` (their picture), `hydrus:file_id:123`, `hydrus:hash:<sha256>`.
