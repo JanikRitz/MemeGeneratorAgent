@@ -91,8 +91,8 @@ def test_front_draws_opaque_primary_over_body_but_under_head(tmp_path, monkeypat
         synopsis="A synopsis.", no_cutout=True, head_region=(30, 50, 35, 0),
     )
     with Image.open(front) as image:
-        assert image.getpixel((20, 62)) == (255, 200, 0)
-        assert image.getpixel((160, 62)) == (255, 0, 0)
+        assert image.getpixel((20, 24)) == (255, 200, 0)
+        assert image.getpixel((160, 24)) == (255, 0, 0)
 
 
 def test_performer_image_is_background_removed_and_cropped(monkeypatch):

@@ -402,7 +402,7 @@ def generate_covers(
     subject = subject.resize(subject_size, Image.Resampling.LANCZOS)
     head = head.resize(subject_size, Image.Resampling.LANCZOS)
     text_layer = Image.new("RGBA", size, (0, 0, 0, 0))
-    title_center = round(height * 0.125)
+    title_center = round(height * 0.055)
     title_lines = wrap_text(draw, title_line, title_font, width - 2 * title_margin)
     _draw_gradient_lines(
         text_layer, title_lines, title_font, title_center,
@@ -420,7 +420,7 @@ def generate_covers(
             lambda font_size: load_font(font_size, bold=True, italic=True), draw,
         )
         subtitle_layer = Image.new("RGBA", size, (0, 0, 0, 0))
-        silver_center = round(height * 0.74)
+        silver_center = round(height * 0.81)
         _draw_gradient_lines(
             subtitle_layer, [silver_text], line_font, silver_center,
             (205, 210, 216), (145, 150, 155), middle_color=(255, 255, 255),
@@ -445,7 +445,9 @@ def generate_covers(
     front.alpha_composite(text_layer)
     head_layer = Image.new("RGBA", size, (0, 0, 0, 0))
     _alpha_composite_clipped(head_layer, head, (left, top))
-    head_layer.putalpha(ImageChops.multiply(head_layer.getchannel("A"), text_layer.getchannel("A")))
+    head_mask = head_layer.getchannel("A")
+    head_text_overlap = ImageChops.multiply(head_mask, text_layer.getchannel("A"))
+    head_layer.putalpha(ImageChops.lighter(head_mask, head_text_overlap))
     front.alpha_composite(head_layer)
     if title_line2:
         front.alpha_composite(subtitle_layer)
