@@ -129,6 +129,7 @@ def _draw_gradient_lines(
     *,
     spacing: int,
     outline: int,
+    middle_color: tuple[int, int, int] | None = None,
 ) -> None:
     mask = Image.new("L", image.size, 0)
     draw = ImageDraw.Draw(mask)
@@ -156,10 +157,33 @@ def _draw_gradient_lines(
     gradient_draw = ImageDraw.Draw(gradient)
     for row in range(max(0, top), min(image.height, bottom)):
         amount = (row - top) / max(1, bottom - top - 1)
-        color = tuple(round(first + (last - first) * amount) for first, last in zip(top_color, bottom_color))
+        if middle_color is None:
+            start, end, position = top_color, bottom_color, amount
+        elif amount <= 0.5:
+            start, end, position = top_color, middle_color, amount * 2
+        else:
+            start, end, position = middle_color, bottom_color, (amount - 0.5) * 2
+        color = tuple(round(first + (last - first) * position) for first, last in zip(start, end))
         gradient_draw.line((0, row, image.width - 1, row), fill=(*color, 255))
     gradient.putalpha(mask)
     image.alpha_composite(gradient)
+
+
+def split_second_title(text: str) -> tuple[str, str | None]:
+    words = text.split()
+    if len(words) < 2:
+        return " ".join(words), None
+    split = max(1, len(words) - 2)
+    return " ".join(words[:split]), " ".join(words[split:])
+
+
+def head_cutout(subject: Image.Image, region: tuple[int, int, int, int]) -> Image.Image:
+    width, height, x, y = region
+    mask = Image.new("L", subject.size, 0)
+    ImageDraw.Draw(mask).ellipse((x, y, x + width - 1, y + height - 1), fill=255)
+    head = subject.copy()
+    head.putalpha(ImageChops.multiply(subject.getchannel("A"), mask))
+    return head
 
 
 def wrap_text(draw: ImageDraw.ImageDraw, text: str, font: ImageFont.ImageFont, max_width: int) -> list[str]:
@@ -335,6 +359,7 @@ def generate_covers(
     synopsis: str,
     performer_cutout_outputs: list[Path] | None = None,
     no_cutout: bool = False,
+    head_region: tuple[int, int, int, int] | None = None,
 ) -> None:
     width, height = size
     accent = ImageColor.getrgb(title_accent)
@@ -344,6 +369,18 @@ def generate_covers(
     if subject_bounds is None:
         raise ValueError("subject cutout is empty")
     subject = subject.crop(subject_bounds)
+    if head_region is None:
+        head_region = (
+            max(1, round(subject.width * 0.62)), max(1, round(subject.height * 0.86)),
+            round(subject.width * 0.30), round(subject.height * 0.09),
+        )
+        print("Head region is estimated; use --head-region to adjust it.")
+    else:
+        region_width, region_height, region_x, region_y = head_region
+        head_region = (
+            region_width, region_height, region_x - subject_bounds[0], region_y - subject_bounds[1]
+        )
+    head = head_cutout(subject, head_region)
 
     if not starring or any(not name.strip() for name in starring):
         raise ValueError("provide at least one nonempty performer name")
@@ -363,8 +400,9 @@ def generate_covers(
     )
     subject_size, (left, top) = subject_layout(subject.size, size, margin)
     subject = subject.resize(subject_size, Image.Resampling.LANCZOS)
+    head = head.resize(subject_size, Image.Resampling.LANCZOS)
     text_layer = Image.new("RGBA", size, (0, 0, 0, 0))
-    title_center = round(height * 0.60)
+    title_center = round(height * 0.125)
     title_lines = wrap_text(draw, title_line, title_font, width - 2 * title_margin)
     _draw_gradient_lines(
         text_layer, title_lines, title_font, title_center,
@@ -375,37 +413,40 @@ def generate_covers(
     used_fonts = [title_family]
 
     if title_line2:
-        line_font, line_family = load_font(round(width * 0.092), bold=True, italic=True)
         line_width = width - 2 * title_margin
-        line_lines = wrap_text(draw, title_line2, line_font, line_width)
-        while len(line_lines) * round(width * 0.12) > height * 0.34 and line_font.size > 12:
-            line_font, line_family = load_font(line_font.size - 2, bold=True, italic=True)
-            line_lines = wrap_text(draw, title_line2, line_font, line_width)
+        silver_text, black_text = split_second_title(title_line2)
+        line_font, line_family, _ = _fit_font(
+            silver_text, line_width, round(width * 0.13),
+            lambda font_size: load_font(font_size, bold=True, italic=True), draw,
+        )
         subtitle_layer = Image.new("RGBA", size, (0, 0, 0, 0))
+        silver_center = round(height * 0.74)
         _draw_gradient_lines(
-            subtitle_layer, line_lines, line_font, round(height * 0.80),
-            (255, 255, 255), (214, 214, 214),
+            subtitle_layer, [silver_text], line_font, silver_center,
+            (205, 210, 216), (145, 150, 155), middle_color=(255, 255, 255),
             spacing=max(3, line_font.size // 10), outline=max(2, line_font.size // 30),
         )
+        if black_text:
+            black_font, _, _ = _fit_font(
+                black_text, line_width, max(8, round(line_font.size * 0.68)),
+                lambda font_size: load_font(font_size, bold=True, italic=True), draw,
+            )
+            silver_box = draw.textbbox((0, 0), silver_text, font=line_font, stroke_width=max(2, line_font.size // 30))
+            black_box = draw.textbbox((0, 0), black_text, font=black_font, stroke_width=max(1, black_font.size // 35))
+            black_center = silver_center + (silver_box[3] - silver_box[1]) // 2 + max(4, round(height * 0.01)) + (black_box[3] - black_box[1]) // 2
+            _draw_gradient_lines(
+                subtitle_layer, [black_text], black_font, black_center,
+                (0, 0, 0), (0, 0, 0),
+                spacing=0, outline=max(1, black_font.size // 35),
+            )
         used_fonts.append(line_family)
 
-    front.alpha_composite(text_layer)
     _alpha_composite_clipped(front, subject, (left, top))
-    primary_overlay = Image.new("RGBA", size, (0, 0, 0, 0))
-    _draw_gradient_lines(
-        primary_overlay, title_lines, title_font, title_center,
-        tuple(min(255, round(channel * 1.10)) for channel in accent),
-        tuple(round(channel * 0.80) for channel in accent),
-        spacing=max(3, title_font.size // 10), outline=max(2, title_font.size // 50),
-    )
-    front.alpha_composite(primary_overlay)
-    foreground_subject = Image.new("RGBA", size, (0, 0, 0, 0))
-    _alpha_composite_clipped(foreground_subject, subject, (left, top))
-    crossing_alpha = ImageChops.multiply(
-        foreground_subject.getchannel("A"), primary_overlay.getchannel("A")
-    ).point(lambda value: round(value * 0.28))
-    foreground_subject.putalpha(crossing_alpha)
-    front.alpha_composite(foreground_subject)
+    front.alpha_composite(text_layer)
+    head_layer = Image.new("RGBA", size, (0, 0, 0, 0))
+    _alpha_composite_clipped(head_layer, head, (left, top))
+    head_layer.putalpha(ImageChops.multiply(head_layer.getchannel("A"), text_layer.getchannel("A")))
+    front.alpha_composite(head_layer)
     if title_line2:
         front.alpha_composite(subtitle_layer)
     out_front.parent.mkdir(parents=True, exist_ok=True)
@@ -520,6 +561,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--size", type=parse_size, default=parse_size("1240x1754"))
     parser.add_argument("--bg", default="#2b3a67", help="Flat background color")
     parser.add_argument("--video-crop", type=parse_video_crop, default=DEFAULT_CROP, metavar="WxH:X:Y")
+    parser.add_argument(
+        "--head-region", type=parse_video_crop, metavar="WxH:X:Y",
+        help="Elliptical head region in cropped video-frame pixels (default: estimated)",
+    )
     parser.add_argument("--title-line", required=True, action=_OnceAction)
     parser.add_argument("--title-line2", action=_OnceAction)
     parser.add_argument("--title-accent", default="#e8a33d")
@@ -552,7 +597,7 @@ def main() -> None:
                 title_line2=args.title_line2, title_accent=args.title_accent,
                 starring=args.starring, performer_images=args.performer_image,
                 synopsis=args.synopsis, performer_cutout_outputs=args.performer_cutout_output,
-                no_cutout=args.no_cutout,
+                no_cutout=args.no_cutout, head_region=args.head_region,
             )
         except (OSError, RuntimeError, ValueError) as exc:
             parser.error(str(exc))

@@ -14,6 +14,7 @@ from cover_generator import (
     load_performer_image,
     parse_size,
     parse_video_crop,
+    split_second_title,
     subject_layout,
     wrap_text,
 )
@@ -63,6 +64,35 @@ def test_gradient_is_slightly_lighter_at_top():
     assert image.getpixel((0, 2)) == (42, 56, 100)
     assert image.getpixel((0, 0)) == image.getpixel((1, 0))
     assert image.getpixel((0, 2)) == image.getpixel((1, 2))
+
+
+def test_second_title_splits_last_two_words_without_losing_punctuation():
+    assert split_second_title("She went down for him.") == ("She went down", "for him.")
+    assert split_second_title("Hello there") == ("Hello", "there")
+    assert split_second_title("Hello") == ("Hello", None)
+
+
+def test_front_draws_opaque_primary_over_body_but_under_head(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        cover_generator, "load_font",
+        lambda size, **kwargs: (ImageFont.load_default(size=size), "Test font"),
+    )
+    def fake_title(image, lines, font, center_y, top_color, bottom_color, **kwargs):
+        ImageDraw.Draw(image).rectangle((0, center_y - 10, image.width - 1, center_y + 10), fill=(255, 200, 0, 255))
+
+    monkeypatch.setattr(cover_generator, "_draw_gradient_lines", fake_title)
+    frame = tmp_path / "frame.png"
+    Image.new("RGB", (100, 100), "red").save(frame)
+    front = tmp_path / "front.png"
+    cover_generator.generate_covers(
+        frame, front, tmp_path / "back.png", size=(320, 500),
+        background="#2b3a67", title_line="Title", title_line2=None,
+        title_accent="#e8a33d", starring=["Actor"], performer_images=[],
+        synopsis="A synopsis.", no_cutout=True, head_region=(30, 50, 35, 0),
+    )
+    with Image.open(front) as image:
+        assert image.getpixel((20, 62)) == (255, 200, 0)
+        assert image.getpixel((160, 62)) == (255, 0, 0)
 
 
 def test_performer_image_is_background_removed_and_cropped(monkeypatch):
