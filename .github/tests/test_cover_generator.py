@@ -73,11 +73,14 @@ def test_second_title_splits_last_two_words_without_losing_punctuation():
 
 
 def test_front_draws_opaque_primary_over_body_but_under_head(tmp_path, monkeypatch):
+    observed_centers = []
     monkeypatch.setattr(
         cover_generator, "load_font",
         lambda size, **kwargs: (ImageFont.load_default(size=size), "Test font"),
     )
+
     def fake_title(image, lines, font, center_y, top_color, bottom_color, **kwargs):
+        observed_centers.append(center_y)
         ImageDraw.Draw(image).rectangle((0, center_y - 10, image.width - 1, center_y + 10), fill=(255, 200, 0, 255))
 
     monkeypatch.setattr(cover_generator, "_draw_gradient_lines", fake_title)
@@ -90,9 +93,10 @@ def test_front_draws_opaque_primary_over_body_but_under_head(tmp_path, monkeypat
         title_accent="#e8a33d", starring=["Actor"], performer_images=[],
         synopsis="A synopsis.", no_cutout=True, head_region=(30, 50, 35, 0),
     )
+    assert observed_centers == [round(500 * 0.225)]
     with Image.open(front) as image:
-        assert image.getpixel((20, 24)) == (255, 200, 0)
-        assert image.getpixel((160, 24)) == (255, 0, 0)
+        assert image.getpixel((20, 120)) == (255, 200, 0)
+        assert image.getpixel((160, 120)) == (255, 0, 0)
 
 
 def test_performer_image_is_background_removed_and_cropped(monkeypatch):

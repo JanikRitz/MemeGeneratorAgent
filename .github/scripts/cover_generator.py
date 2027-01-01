@@ -402,7 +402,7 @@ def generate_covers(
     subject = subject.resize(subject_size, Image.Resampling.LANCZOS)
     head = head.resize(subject_size, Image.Resampling.LANCZOS)
     text_layer = Image.new("RGBA", size, (0, 0, 0, 0))
-    title_center = round(height * 0.055)
+    title_center = round(height * 0.225)
     title_lines = wrap_text(draw, title_line, title_font, width - 2 * title_margin)
     _draw_gradient_lines(
         text_layer, title_lines, title_font, title_center,
