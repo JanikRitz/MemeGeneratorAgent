@@ -1,6 +1,6 @@
 ---
 name: meme-generator
-description: Caption images and videos, add text panels, trim, crop, stack or join clips, and generate fake iMessage/WhatsApp/Snapchat chat videos from short YAML or JSON jobs. Use when creating or editing a meme/v1 or chat/v1 job, or choosing a caption look or font.
+description: Caption images and videos, add text panels, trim, crop, stack or join clips, cut out people, generate fake iMessage/WhatsApp/Snapchat chat videos, and make front/back movie covers from short YAML or JSON jobs. Use when creating or editing a meme/v1, chat/v1 or cover/v1 job, or choosing a caption look or font.
 ---
 
 # Meme Generator
@@ -62,4 +62,13 @@ Start from `chat_imessage.yaml`, `chat_whatsapp.yaml`, `chat_snapchat.yaml` or `
 - For a snap with a caption bar, render it first with the `snapchat` caption style and use that output as `media`.
 - `speed` changes reading and scrolling pace; `pause` overrides the rest on one message.
 
-`uv run .github/scripts/run_meme_job.py --schema chat` lists every field; `--schema` does the same for `meme/v1`.
+## Covers (`cover/v1`)
+
+Start from `cover_front_back.yaml` in `config/examples/`. Prefer Stash as the source, then local files; Hydrus also works for any image or video.
+
+- `group: stash:group:<id>` fills in the back text (synopsis) and performers. Only write `back.text` or `back.performers` to override them.
+- `front.subject` from a video needs `steps` with `frame`, then `cutout`.
+- `layer: behind-head` needs `front.head`, an oval in cover positions from `0` to `1`. Check it in the preview and adjust.
+- `--publish` replaces the group's images in Stash. Use it only when the user asks for it.
+
+`uv run .github/scripts/run_meme_job.py --schema chat` or `--schema cover` lists every field; `--schema` does the same for `meme/v1`.

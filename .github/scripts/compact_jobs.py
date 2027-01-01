@@ -80,13 +80,14 @@ class Appearance(Model):
     font: Nonempty | None = None
     size: PositiveInt | Annotated[str, Field(pattern=r"^\d+(?:\.\d+)?%$")] | None = None
     color: Nonempty | None = None
+    gradient: Annotated[list[Nonempty], Field(min_length=2)] | None = Field(None, description="Text colors from top to bottom; replaces color")
     align: Literal["left", "center", "right"] | None = None
     at: Literal["top", "center", "bottom"] | Annotated[float, Field(ge=0, le=1)] | None = None
     box: Literal["fill", "bar", "lines"] | None = None
     padding: Annotated[int, Field(ge=0)] | None = None
     stroke: Annotated[int, Field(ge=0)] | None = None
     stroke_color: Nonempty | None = None
-    shadow: bool | None = None
+    shadow: bool | Literal["soft"] | None = None
     background: Nonempty | None = None
     line_height: Positive | None = None
     paragraph_spacing: Annotated[int, Field(ge=0)] | None = None
@@ -178,6 +179,15 @@ class Flip(Step):
     direction: Literal["horizontal", "vertical"] = "horizontal"
 
 
+class Frame(Step):
+    op: Literal["frame"]
+    at: Nonnegative
+
+
+class Cutout(Step):
+    op: Literal["cutout"]
+
+
 class TimedText(Appearance):
     text: Text
     start: Nonnegative | None = None
@@ -234,11 +244,11 @@ class Stack(Step):
     duration: Positive | None = None
 
 
-BranchStep = Annotated[Union[Trim, Scale, Crop, Flip, Caption, Captions, Panel, Stack], Field(discriminator="op")]
+BranchStep = Annotated[Union[Trim, Frame, Cutout, Scale, Crop, Flip, Caption, Captions, Panel, Stack], Field(discriminator="op")]
 Branch.model_rebuild()
 
 
-JobStep = Annotated[Union[Trim, Scale, Crop, Flip, Caption, Captions, Panel, Stack, Concat], Field(discriminator="op")]
+JobStep = Annotated[Union[Trim, Frame, Cutout, Scale, Crop, Flip, Caption, Captions, Panel, Stack, Concat], Field(discriminator="op")]
 
 
 class CompactJob(Model):

@@ -1,6 +1,6 @@
 # Compact Meme Jobs
 
-Status: implemented. The runner accepts standalone `meme/v1` and `chat/v1` jobs as
+Status: implemented. The runner accepts standalone `meme/v1`, `chat/v1` and `cover/v1` jobs as
 JSON or YAML. Convert existing JSON with `python .github/scripts/job_files.py <path>`;
 add `--replace` to delete each JSON file after converting it.
 
@@ -177,6 +177,8 @@ Output extensions remain explicit: quality must never silently change a file typ
 | --- | --- | --- |
 | `trim` | `start`, `end`, optional `boomerang`; or `marker` | `trim_video` |
 | `scale` | `max_long_side`, optional `max_short_side`, `upscale` | `scale_media` |
+| `frame` | `at` in seconds; video to still image | `extract_frame` |
+| `cutout` | None; still image to transparent PNG/WebP, trimmed to the subject | `cutout_media` |
 | `crop` | `left`, `right`, `top`, `bottom` in pixels, omitted edges are zero | `crop_media` |
 | `panel` | `text`, `side`, text appearance, optional `ratio`, `pixels`, `auto_size` | `add_text_side_box` |
 | `caption` | `text`, text appearance, optional `start`, `end` | Single-item `apply_multi_text_overlays`, or `generate_text_overlay` for a still-image result |
@@ -204,8 +206,8 @@ with `compose_on_media: true` and source-sized dimensions. Timings are invalid i
 that case. On video or for an animated result it expands to single-item `apply_multi_text_overlays`.
 `captions` is explicitly a timed composition, even with one item; its result is video
 in v1. Multiple static captions on an image use successive `caption` steps.
-PNG output from video requires the existing CLI preview mode; it is not an implicit
-frame-extraction operation. Animated GIF export is outside this proposal.
+PNG output from video requires a `frame` step or the CLI preview mode; frames are
+never extracted implicitly. Animated GIF export is outside this proposal.
 
 ## Concatenation
 
@@ -346,6 +348,7 @@ not recovered by concat. Square-pixel branch intermediates are recommended.
 | `text` | `text`, or `text_data` for panel/static overlay |
 | `font`, `size` | `font_path`, `font_size`; `size` is pixels or a share of the media's shorter side (`"5%"`) |
 | `color` | `text_color`; color tags in the text win |
+| `gradient` | `gradient`; replaces `color`, and an explicit `color` removes a style's gradient |
 | `box` | `fill` (whole canvas), `bar` (full-width strip) or `lines` (rounded box per line); `bar` and `lines` apply to captions |
 | `at` | Text vertical alignment: `top`, `center`, `bottom`, or a position from 0 to 1 |
 | `align` | Text horizontal alignment: `left`, `center`, `right` |
@@ -363,7 +366,8 @@ Line breaks at the end of a text are dropped; other newlines and markup pass thr
 unchanged. Panels grow to fit their text. Captions, and panels with fixed `pixels`,
 shrink the font until the text fits and log a warning with the old and new size.
 Built-in style values are fixed in the catalog: `meme`, `headline`, `meme-compact`,
-`panel`, `snapchat`, `tiktok`, `classic`, `subtitle`, `story`, and `outlined`.
+`panel`, `snapchat`, `tiktok`, `classic`, `subtitle`, `story`, `outlined`,
+`cover-title`, `cover-subtitle`, `cover-text`, and `cover-credits`.
 The default style is `meme` for captions and `panel` for panels.
 Styles control appearance only; they never supply text, panel side, time, or encoding.
 

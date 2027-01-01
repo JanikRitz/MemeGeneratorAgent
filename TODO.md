@@ -104,6 +104,16 @@ This document outlines planned improvements for `MemeEngine`, categorized into p
 
 ---
 
+### Cover V2: Segmentation-Based Layers
+- **Goal**: Replace the hand-placed `front.head` oval in `cover/v1` with real outlines, so text can pass behind hair, hands or objects. The oval currently cuts through hair.
+- **Step 1, no new dependency**: `rembg` already includes a `sam` model that accepts a box. Use `front.head` as that box and keep the mask it returns.
+- **Step 2, named parts**: Add a cached `segment` operation that returns one mask per named part (`head`, `person`, `sofa`) from a text-prompted model. Texts then use `behind: [head]` instead of a fixed `layer`, and `front.head` becomes optional.
+- **Step 3, several people**: Separate masks per person, so text can go between them.
+- **Check first**: Model license, download size, CPU speed, and mask quality on hair and motion-blurred frames. Compare candidates on the same few frames before choosing one.
+- **Code to Touch**: `operations/render_cover.py` (`head_mask`), `cover_jobs.py`, and a new operation beside `operations/cutout_media.py`.
+
+---
+
 ## Pillar 4: Developer Experience & Quality Assurance
 
 ### Compact Job Authoring Format [IMPLEMENTED]

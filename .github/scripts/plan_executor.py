@@ -16,7 +16,7 @@ from operations.base import OperationContext
 
 
 INPUT_KEYS = ("input_path", "base_media_path", "media_path", "path1", "path2")
-TEXT_OPERATIONS = {"generate_text_overlay", "apply_multi_text_overlays", "add_text_side_box"}
+TEXT_OPERATIONS = {"generate_text_overlay", "apply_multi_text_overlays", "add_text_side_box", "render_cover"}
 
 
 def file_digest(path: Path) -> str:
@@ -184,6 +184,8 @@ class PlanExecutor:
                 normalized[key] = {"sha256": self._digest(path), "suffix": path.suffix.lower()}
         if "clip_paths" in normalized:
             normalized["clip_paths"] = [{"sha256": self._digest(Path(path)), "suffix": Path(path).suffix.lower()} for path in normalized["clip_paths"]]
+        if operation == "cutout_media":
+            normalized["rembg"] = version("rembg")
         fonts = []
         if operation in TEXT_OPERATIONS:
             entries = params.get("overlays", [params])

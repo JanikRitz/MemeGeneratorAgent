@@ -15,6 +15,16 @@ except ImportError:
     from .hydrus_client import HydrusClient
 
 
+STASH_DOWNLOADS = Path(__file__).resolve().parents[2] / ".meme-cache" / "stash"
+
+
+def connect_stash() -> StashClient:
+    endpoint = os.getenv("STASH_GRAPHQL_ENDPOINT") or os.getenv("STASH_URL")
+    if not endpoint:
+        raise ValueError("this job uses Stash but STASH_GRAPHQL_ENDPOINT (or STASH_URL) is not set")
+    return StashClient(endpoint=endpoint, api_key=os.getenv("STASH_API_KEY"))
+
+
 class ConfigPreparationService:
     """Prepare a config by rewriting local paths and resolving external references."""
 
@@ -44,7 +54,7 @@ class ConfigPreparationService:
         if isinstance(obj, list):
             return any(self.contains_stash_references(item) for item in obj)
         if isinstance(obj, str):
-            return obj.startswith("stash:scene:") or obj.startswith("stash:marker:") or obj.startswith("stash:image:")
+            return obj.startswith(("stash:scene:", "stash:marker:", "stash:image:", "stash:performer:"))
         return False
 
     def contains_hydrus_references(self, obj: Any) -> bool:
@@ -112,6 +122,9 @@ class ConfigPreparationService:
                 image_id = obj[len("stash:image:") :]
                 return stash.get_image_path(image_id)
 
+            if obj.startswith("stash:performer:"):
+                return stash.download_performer_image(obj[len("stash:performer:") :], STASH_DOWNLOADS)
+
             if obj.startswith("stash:marker:"):
                 spec = self._parse_stash_marker_token(obj)
                 return stash.resolve_marker_time(
@@ -170,15 +183,8 @@ class ConfigPreparationService:
         if not self.contains_stash_references(config):
             return config
 
-        endpoint = os.getenv("STASH_GRAPHQL_ENDPOINT") or os.getenv("STASH_URL")
-        api_key = os.getenv("STASH_API_KEY")
-        if not endpoint:
-            raise ValueError(
-                "Config contains Stash references but STASH_GRAPHQL_ENDPOINT (or STASH_URL) is not set"
-            )
-
+        stash = connect_stash()
         try:
-            stash = StashClient(endpoint=endpoint, api_key=api_key)
             return self.resolve_stash_references(config, stash)
         except Exception as exc:
             err_detail = str(exc).strip() or repr(exc)

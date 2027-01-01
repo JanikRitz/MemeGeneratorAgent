@@ -13,13 +13,16 @@ from tqdm.contrib.logging import logging_redirect_tqdm
 from chat_jobs import ChatJob, compile_chat
 from compact_compiler import CompactCompiler
 from compact_jobs import CompactJob, Presets, validate_job
+from cover_jobs import CoverJob, compile_cover, publish_cover
 from job_files import find_job_files, load_job_file
 from MemeEngine import MemeEngine
 from plan_executor import PlanExecutor
 
+JOB_MODELS = {"meme": CompactJob, "chat": ChatJob, "cover": CoverJob}
+
 
 def build_arg_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Run meme/v1 and chat/v1 jobs from JSON or YAML.")
+    parser = argparse.ArgumentParser(description="Run meme/v1, chat/v1 and cover/v1 jobs from JSON or YAML.")
     parser.add_argument("config_path", nargs="?", help="Path to a JSON/YAML job or directory (positional)")
     parser.add_argument("--config", help="Path to a JSON/YAML job or directory")
     parser.add_argument("--presets", type=Path, help="Path to JSON/YAML style and quality preset overrides")
@@ -28,8 +31,9 @@ def build_arg_parser() -> argparse.ArgumentParser:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--validate", action="store_true", help="Validate compact job structure without resolving media or rendering")
     mode.add_argument("--expand", action="store_true", help="Print the resolved execution plan without rendering")
-    mode.add_argument("--schema", nargs="?", const="meme", choices=("meme", "chat"), help="Print the JSON Schema for meme (default) or chat jobs; no config required")
+    mode.add_argument("--schema", nargs="?", const="meme", choices=tuple(JOB_MODELS), help="Print the JSON Schema for meme (default), chat or cover jobs; no config required")
     parser.add_argument("--preview-only", action="store_true", help="Render PNG previews instead of full outputs")
+    parser.add_argument("--publish", action="store_true", help="After rendering a cover job, replace the images of its Stash group")
     cache = parser.add_mutually_exclusive_group()
     cache.add_argument("--force", action="store_true", help="Rebuild all steps and refresh their cache entries")
     cache.add_argument("--no-cache", action="store_true", help="Render without reading or writing the persistent cache")
@@ -46,6 +50,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
 def main() -> None:
     parser = build_arg_parser()
     args = parser.parse_args()
+    if args.publish and (args.preview_only or args.schema or args.validate or args.expand):
+        parser.error("--publish needs a full render")
     if args.schema or args.validate or args.expand:
         run_jobs(parser, args)
         return
@@ -74,7 +80,7 @@ def main() -> None:
 
 def run_jobs(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
     if args.schema:
-        print(json.dumps((ChatJob if args.schema == "chat" else CompactJob).model_json_schema(), indent=2))
+        print(json.dumps(JOB_MODELS[args.schema].model_json_schema(), indent=2))
         return
     config_arg = args.config or args.config_path
     if not config_arg:
@@ -114,7 +120,10 @@ def run_jobs(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
                 config = examples[args.example]
             if "operation" in config or "pipeline" in config:
                 raise ValueError("Legacy configs are no longer supported; use a compact meme/v1 job with input, output, and steps")
-            job = ChatJob.model_validate(config) if config.get("format") == "chat/v1" else validate_job(config)
+            model = {"chat/v1": ChatJob, "cover/v1": CoverJob}.get(config.get("format"))
+            job = model.model_validate(config) if model else validate_job(config)
+            if args.publish and not (isinstance(job, CoverJob) and job.group):
+                raise ValueError("--publish needs a cover/v1 job with a Stash group")
             if args.validate:
                 print(f"Valid: {config_file}" + (f" ({args.example})" if args.example else ""))
                 continue
@@ -126,6 +135,8 @@ def run_jobs(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
             compiler = CompactCompiler(project_root, engine, presets=presets)
             if isinstance(job, ChatJob):
                 plan = compile_chat(compiler, job, preview=args.preview_only, overrides=overrides)
+            elif isinstance(job, CoverJob):
+                plan = compile_cover(compiler, job, preview=args.preview_only, overrides=overrides)
             else:
                 plan = compiler.compile(job, preview=args.preview_only, overrides=overrides)
             if report_progress:
@@ -142,9 +153,14 @@ def run_jobs(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
                         bar.refresh()
 
                     progress_options = {} if bar.disable else {"progress": update_progress}
-                    result = executor.execute(plan, engine, preview=args.preview_only, release=args.release,
+                    # A cover preview is its real images side by side, so its steps render in full.
+                    preview = args.preview_only and not isinstance(job, CoverJob)
+                    result = executor.execute(plan, engine, preview=preview, release=args.release,
                                               force=args.force, **progress_options)
-                print(result)
+                print("\n".join(plan.outputs) if isinstance(job, CoverJob) else result)
+                if args.publish:
+                    publish_cover(job, plan.outputs)
+                    print(f"Published to {job.group}", file=sys.stderr)
         except Exception as exc:
             print(f"Error in {config_file}: {str(exc).strip() or repr(exc)}", file=sys.stderr)
             failed = True

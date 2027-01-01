@@ -1,0 +1,38 @@
+# Front and back cover. With `group: stash:group:<id>` the back needs only an output:
+# its text and performers then come from Stash.
+format: cover/v1
+background: "#2b3a67"
+front:
+  output: render/examples/cover-front.png
+  subject:
+    input: media/examples/video.mp4
+    steps:
+      - op: frame
+        at: 1
+      - op: cutout
+  head:
+    left: 0.25
+    right: 0.75
+    top: 0.05
+    bottom: 0.45
+  texts:
+    - layer: behind-head
+      text: |-
+        The Long Build
+    - style: cover-subtitle
+      text: |-
+        *It compiled*
+    - style: cover-subtitle
+      color: "#000000"
+      size: "8%"
+      at: 0.88
+      text: |-
+        *on Friday.*
+back:
+  output: render/examples/cover-back.png
+  text: |-
+    One developer. One pipeline. No rollback plan.
+  performers:
+    - name: Alex Example
+      image: media/examples/image.jpg
+    - name: Sam Sample

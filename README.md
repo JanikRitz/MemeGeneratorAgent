@@ -1,7 +1,7 @@
 # Meme Generator
 
-Turns a short YAML or JSON job file into a captioned image or video, or a fake chat video.
-Two job types: `meme/v1` (edit and caption media) and `chat/v1` (iMessage, WhatsApp or Snapchat conversation).
+Turns a short YAML or JSON job file into a captioned image or video, a fake chat video, or a movie-style cover.
+Three job types: `meme/v1` (edit and caption media), `chat/v1` (iMessage, WhatsApp or Snapchat conversation) and `cover/v1` (front and back cover).
 
 ## Setup (once)
 
@@ -52,6 +52,7 @@ To check a job without rendering, use `--validate` instead.
 | WhatsApp group chat | [chat_whatsapp.yaml](config/examples/chat_whatsapp.yaml) |
 | Snapchat chat | [chat_snapchat.yaml](config/examples/chat_snapchat.yaml) |
 | Snapchat group chat, dark mode | [chat_snapchat_group.yaml](config/examples/chat_snapchat_group.yaml) |
+| Front and back cover | [cover_front_back.yaml](config/examples/cover_front_back.yaml) |
 
 ## YAML rules that prevent most errors
 
@@ -84,6 +85,8 @@ Steps run in order, each on the result of the one before. All times are in secon
 | `op` | Does | Fields |
 | --- | --- | --- |
 | `trim` | Keeps part of a video | `start`, `end`; optional `boomerang: true` |
+| `frame` | Turns one moment of a video into an image | `at` in seconds |
+| `cutout` | Removes the background of an image and trims the empty edges | None; the output must be `.png` or `.webp` |
 | `scale` | Shrinks to a maximum size | `max_long_side` in pixels |
 | `crop` | Cuts off edges | `left`, `right`, `top`, `bottom` in pixels |
 | `flip` | Mirrors | `direction: horizontal` or `vertical` |
@@ -117,6 +120,8 @@ Add any of these to the step to change the style:
 | `size` | `"5%"` of the shorter side (recommended), or pixels such as `40` |
 | `font` | A name from the list below |
 | `color`, `background` | A quoted color, such as `"#ff69b4"` |
+| `gradient` | Two or more text colors from top to bottom, such as `["#ffb343", "#ba8231"]` |
+| `shadow` | `true`, `false`, or `soft` for a blurred glow |
 
 Inside text: `**bold**`, `*italic*`, `[color=#ff3333]red[/color]` and emoji. Each line break starts a new paragraph.
 
@@ -183,9 +188,94 @@ Message fields:
 
 For a snap with a caption bar, first render the media with `style: snapchat`, then use that output as `media`.
 
+## Cover jobs
+
+```yaml
+format: cover/v1
+group: stash:group:230
+background: "#2b3a67"
+front:
+  output: render/my-cover-front.png
+  subject:
+    input: stash:scene:123
+    steps:
+      - op: frame
+        at: 10
+      - op: cutout
+  head:
+    left: 0.3
+    right: 0.7
+    top: 0.05
+    bottom: 0.4
+  texts:
+    - layer: behind-head
+      text: |-
+        My title
+    - style: cover-subtitle
+      text: |-
+        *A second line*
+back:
+  output: render/my-cover-back.png
+```
+
+Preview and render it like any other job. The preview is one PNG with both sides next to each other, named after the first output plus `-preview`. Leave out `front` or `back` to make only one side.
+
+### What comes from Stash
+
+With `group` set, anything missing from `back` is filled in from that Stash group. What you write in the job always wins.
+
+| Left out of `back` | Filled in with | To override |
+| --- | --- | --- |
+| `text` | The group's synopsis | Write your own `text` |
+| `performers` | Everyone in the group's scenes, with their Stash name and picture | List them yourself, or use `performers: []` for none |
+
+Without `group`, give `back` a `text`, `performers` or both. A performer without a picture in Stash is shown by name only.
+
+### Cover fields
+
+| Field | Meaning |
+| --- | --- |
+| `group` | Optional Stash group: `stash:group:<id>` |
+| `size` | Width x height in pixels; `1240x1754` by default |
+| `background` | A quoted color; it gets slightly darker towards the bottom |
+| `front.subject` | A file, or `input` plus `steps` to edit it first. A video needs a `frame` step. It is scaled to the cover's height. |
+| `front.head` | Oval around the head; needed for `behind-head`. `left`, `right`, `top`, `bottom` are positions on the cover from `0` to `1`. |
+| `front.texts` | Each has `text`, `layer` and any style field |
+| `back.text` | Text in the upper half; also takes style fields |
+| `back.heading` | Line above the performers; `Starring:` by default |
+| `back.performers` | Up to 6. Each is `stash:performer:<id>`, or a `name` with an optional `image`. Backgrounds are removed automatically. |
+
+| `layer` | Text is drawn |
+| --- | --- |
+| `front` | Over everything (default) |
+| `behind-head` | Over the body, but behind the head |
+| `behind-subject` | Behind the whole person |
+
+Cover styles are `cover-title` (gold, the default), `cover-subtitle` (silver), `cover-text` and `cover-credits`. Setting `color` replaces a style's gradient.
+
+### Put the cover into Stash
+
+Add `--publish` to the render command. It **replaces** the front and back image of the job's `group`; a side missing from the job keeps its current image. Without `--publish`, Stash is never changed.
+
+```powershell
+uv run .github/scripts/run_meme_job.py my-cover.yaml --release --publish
+```
+
+### Save a cut-out person for reuse
+
+```yaml
+format: meme/v1
+input: stash:performer:79
+output: C:/People/Performer_001.png
+steps:
+  - op: cutout
+```
+
+Pictures that already have a transparent background are used as they are, so you can give the saved file to `image` later. The first cutout downloads a model of about 180 MB. Cutouts are slow but cached, so changing only text is quick.
+
 ## Media from Stash or Hydrus
 
-These work anywhere a file path does: `stash:scene:123`, `stash:image:123`, `hydrus:file_id:123`, `hydrus:hash:<sha256>`.
+These work anywhere a file path does: `stash:scene:123`, `stash:image:123`, `stash:performer:123` (their picture), `hydrus:file_id:123`, `hydrus:hash:<sha256>`.
 
 Set the connection first:
 
@@ -194,70 +284,7 @@ Set the connection first:
 | Stash | `STASH_GRAPHQL_ENDPOINT`, and `STASH_API_KEY` if needed |
 | Hydrus | `HYDRUS_ACCESS_KEY`; `HYDRUS_API_URL` if it is not the local default |
 
-To find IDs, use `find_stash_scene.py`, `find_hydrus_file.py` or `get_stash_scene_info.py` in `.github/scripts/`. Run any of them with `--help`.
-
-## Cover jobs
-
-Render a YAML job with `.venv/Scripts/python.exe .github/scripts/run_cover_job.py --job path/to/CoverName/cover.yaml`.
-It writes `CoverName_front.png` and `CoverName_back.png` beside the job, and optionally copies
-them to `release_dir`. Relative paths are relative to the job folder. `video_crop` and
-`head_region` use `WxH:X:Y` in cropped-frame pixels; `head_region` overrides the estimated
-ellipse used to place the subject's head in front of `head-pass` text.
-
-```yaml
-video: 'C:/Videos/captioned.mp4'
-at: 10
-size: 1240x1754
-bg: '#2b3a67'
-video_crop: '960x540:0:0'
-title_blocks:
-  - text: 'My title'
-    y: '20%'
-    layer: head-pass
-    style:
-      fill: gradient
-      stops: ['#ffb343', '#ba8231']
-      font_size: '10%'
-      italic: false
-      shadow: true
-      outline: true
-  - text: 'A second line'
-    y: '80%'
-    layer: over-subject
-    style:
-      fill: solid
-      solid: '#ffffff'
-      font_size: '8%'
-      italic: true
-      shadow: true
-      outline: true
-performers:
-  - name: 'Performer Name'
-    image: 'http://localhost:9999/performer/79/image'
-    cutout_export: 'C:/People/Performer_001.png'
-back:
-  synopsis: 'A short synopsis.'
-  synopsis_y: '25%'
-  credits:
-    side_margin: '7.5%'
-    heading_y: '49%'
-    images_top: '52%'
-release_dir: 'C:/Videos'
-```
-
-Block `y` is the top edge as a percentage of cover height; `font_size` is a percentage of
-cover width. Layers render in order `under-subject`, `head-pass`, `over-subject`; blocks
-within a layer follow list order. Gradient stops are evenly spaced. Performer images may be
-local paths or HTTP(S) URLs; each is cut out with rembg, and an existing `cutout_export` is
-never overwritten. Image fetch failures leave text-only credits. `back.synopsis_y` controls
-its centre; if omitted it is centred above the credits. `no_cutout: true` retains the video
-frame. `release_dir`, performer images, exports, and `head_region` are optional.
-
-To update a Stash group's covers, set `STASH_GRAPHQL_ENDPOINT` (and `STASH_API_KEY` if
-needed) and add `--upload-stash <group-id>`. Stash image fields accept HTTP URLs, not local
-file paths: the command temporarily serves only the two generated PNGs on loopback, runs
-`groupUpdate`, and verifies both images by reading them back. The temporary server requires
-Stash to run on the same host.
+To find IDs, use `find_stash_scene.py`, `find_stash_performer.py`, `find_hydrus_file.py` or `get_stash_scene_info.py` in `.github/scripts/`. Run any of them with `--help`. A group's ID is the number in its Stash address, such as `/groups/230`.
 
 ## When something goes wrong
 
@@ -270,11 +297,13 @@ Stash to run on the same host.
 | `unknown style` | Use a style from the table, or pass your own with `--presets` |
 | Warning: `font size reduced` | The text was too long and was shrunk; shorten it or use a `panel` |
 | Text covers something important | Change `at` |
+| `is a video; add a frame step` | Put `op: frame` with `at` before `cutout` |
+| Cover text goes over the face | Enlarge or move `front.head` |
 | Result looks outdated | Add `--force` |
 
 ## More
 
-- Every field: `uv run .github/scripts/run_meme_job.py --schema` (for chats, `--schema chat`)
+- Every field: `uv run .github/scripts/run_meme_job.py --schema` (for chats, `--schema chat`; for covers, `--schema cover`)
 - Your own styles: `--presets my-presets.json`, explained in [compact-format.md](docs/compact-format.md) along with quality settings, Stash markers and caching
 - Convert JSON jobs to YAML: `uv run .github/scripts/job_files.py <file or folder>`
 - Run the tests: `uv run python -m unittest discover -s tests`

@@ -7,7 +7,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
-from PIL import Image, ImageColor, ImageDraw, ImageFont
+from PIL import Image, ImageChops, ImageColor, ImageDraw, ImageFilter, ImageFont
 
 try:
     from fonts import EMOJI, FontFamily, emoji_image, font_file
@@ -20,6 +20,18 @@ def resolve_font_size(value: Any, width: int, height: int) -> int:
     if isinstance(value, str) and value.endswith("%"):
         return max(1, round(min(width, height) * float(value[:-1]) / 100))
     return int(value)
+
+
+def vertical_gradient(width: int, height: int, colors: List[Tuple[int, int, int]]) -> Image.Image:
+    """Blend evenly spaced colors from top to bottom."""
+    column = Image.new("RGB", (1, height))
+    for y in range(height):
+        position = y / max(1, height - 1) * (len(colors) - 1)
+        index = min(int(position), len(colors) - 2)
+        column.putpixel((0, y), tuple(
+            round(first + (last - first) * (position - index)) for first, last in zip(colors[index], colors[index + 1])
+        ))
+    return column.resize((width, height), Image.Resampling.NEAREST)
 
 
 class RichTextRenderer:
@@ -237,7 +249,7 @@ class RichTextRenderer:
                 top, bottom = min(top, run_top), max(bottom, run_top + run_height)
         return math.ceil(width), int(top + min(0, shadow[1])), int(bottom + max(0, shadow[1]))
 
-    def _draw_text(self, canvas, draw, x: float, y: float, chunk: Dict, stroke: int, stroke_fill, shadow: Tuple[int, int] | None, shadow_fill) -> None:
+    def _draw_text(self, canvas, draw, x: float, y: float, chunk: Dict, stroke: int, stroke_fill, shadow: Tuple[int, int] | None, shadow_fill, gradient_draw=None) -> None:
         font, style = chunk["font"], chunk["style"]
         for run, image in self._runs(chunk["text"]):
             if image is not None:
@@ -247,7 +259,12 @@ class RichTextRenderer:
                 continue
             if shadow is not None:
                 draw.text((x + shadow[0], y + shadow[1]), run, font=font, fill=shadow_fill)
-            draw.text((x, y), run, font=font, fill=style["color"], stroke_width=stroke, stroke_fill=stroke_fill)
+            if gradient_draw is None or style["own_color"]:
+                draw.text((x, y), run, font=font, fill=style["color"], stroke_width=stroke, stroke_fill=stroke_fill)
+            else:
+                if stroke:
+                    draw.text((x, y), run, font=font, fill=stroke_fill, stroke_width=stroke, stroke_fill=stroke_fill)
+                gradient_draw.text((x, y), run, font=font, fill=255)
             x += draw.textlength(run, font=font)
 
     def _to_rgba(self, color: Any, default: Tuple[int, int, int, int]) -> Tuple[int, int, int, int]:
@@ -428,11 +445,12 @@ class RichTextRenderer:
         line_height: float = 1.0,
         stroke_width: int = 3,
         stroke_fill: str = "#000000",
-        shadow_enabled: bool = True,
+        shadow_enabled: bool | str = True,
         shadow_offset: Tuple[int, int] = (2, 2),
         shadow_fill: Any = (0, 0, 0, 180),
         background_fill: Any = (0, 0, 0, 0),
         text_color: Any = "#FFFFFF",
+        gradient: List[str] | None = None,
         box: str = "fill",
         return_metrics: bool = False,
     ):
@@ -445,7 +463,8 @@ class RichTextRenderer:
         draw = ImageDraw.Draw(canvas)
 
         stroke_width = max(0, int(stroke_width))
-        shadow = (int(shadow_offset[0]), int(shadow_offset[1])) if shadow_enabled else None
+        soft_shadow = shadow_enabled == "soft"
+        shadow = (int(shadow_offset[0]), int(shadow_offset[1])) if shadow_enabled and not soft_shadow else None
         shadow_rgba = self._to_rgba(shadow_fill, (0, 0, 0, 180))
         line_height = max(0.6, float(line_height))
 
@@ -468,6 +487,7 @@ class RichTextRenderer:
 
             style = {
                 "color": token.get("color") or text_color,
+                "own_color": bool(token.get("color")),
                 "bold": bool(token.get("bold", False)),
                 "italic": bool(token.get("italic", False)),
                 "size": int(token.get("size", self.default_size)),
@@ -614,10 +634,31 @@ class RichTextRenderer:
             ]
             self._draw_boxes(canvas, boxes, round(avg_font_size * 0.28), background_rgba)
 
+        layered = soft_shadow or bool(gradient)
+        text_layer = Image.new("RGBA", canvas.size, (0, 0, 0, 0)) if layered else canvas
+        text_draw = ImageDraw.Draw(text_layer) if layered else draw
+        gradient_mask = Image.new("L", canvas.size, 0) if gradient else None
+        gradient_draw = ImageDraw.Draw(gradient_mask) if gradient_mask is not None else None
         for idx, x, y in placements:
             for chunk in lines[idx]:
-                self._draw_text(canvas, draw, x, y - line_tops[idx], chunk, stroke_width, stroke_fill, shadow, shadow_rgba)
+                self._draw_text(text_layer, text_draw, x, y - line_tops[idx], chunk, stroke_width, stroke_fill, shadow, shadow_rgba, gradient_draw)
                 x += chunk["w"]
+
+        if gradient_mask is not None:
+            last, _, last_y = placements[-1]
+            top = placements[0][2]
+            fill = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+            colors = [self._to_rgba(color, (255, 255, 255, 255))[:3] for color in gradient]
+            fill.paste(vertical_gradient(canvas.width, max(1, last_y + line_heights[last] - top), colors), (0, int(top)))
+            fill.putalpha(gradient_mask)
+            text_layer.alpha_composite(fill)
+        if soft_shadow:
+            blurred = text_layer.getchannel("A").filter(ImageFilter.GaussianBlur(max(3, avg_font_size // 20)))
+            shade = Image.new("RGBA", canvas.size, (*shadow_rgba[:3], 255))
+            shade.putalpha(blurred)
+            canvas.alpha_composite(shade)
+        if layered:
+            canvas.alpha_composite(text_layer)
 
         metrics = {
             "overflowed": overflowed,

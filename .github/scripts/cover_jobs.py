@@ -1,0 +1,204 @@
+from __future__ import annotations
+
+import logging
+from pathlib import Path
+from typing import Annotated, Literal
+
+from PIL import ImageColor
+from pydantic import Field, model_validator
+
+from compact_compiler import IMAGE_SUFFIXES, CompactCompiler, ExecutionPlan, PlannedStep, scratch_directory
+from compact_jobs import Appearance, Branch, Cutout, Encoding, Model, Nonempty, Quality, Source, Text
+from config_preparation import connect_stash
+
+MAX_PERFORMERS = 6
+
+CoverShare = Annotated[float, Field(ge=-1, le=2)]
+GroupReference = Annotated[str, Field(pattern=r"^stash:group:\d+$")]
+PerformerReference = Annotated[str, Field(pattern=r"^stash:performer:\d+$")]
+
+
+class CoverText(Appearance):
+    text: Text
+    layer: Literal["behind-subject", "behind-head", "front"] = "front"
+
+
+class Head(Model):
+    """Edges of an oval around the head, as shares of the cover; values outside 0 to 1 lie off the cover."""
+
+    left: CoverShare
+    right: CoverShare
+    top: CoverShare
+    bottom: CoverShare
+
+    @model_validator(mode="after")
+    def valid_edges(self):
+        if self.left >= self.right or self.top >= self.bottom:
+            raise ValueError("head requires left < right and top < bottom")
+        return self
+
+
+class Front(Model):
+    output: Nonempty
+    subject: Source | Branch
+    head: Head | None = None
+    texts: list[CoverText] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def head_for_layer(self):
+        if self.head is None and any(text.layer == "behind-head" for text in self.texts):
+            raise ValueError("layer behind-head requires front.head")
+        return self
+
+
+class Performer(Model):
+    name: Nonempty
+    image: Source | None = None
+
+
+class Back(Appearance):
+    output: Nonempty
+    text: Text | None = Field(None, description="Defaults to the synopsis of the Stash group")
+    heading: Nonempty = "Starring:"
+    performers: Annotated[list[PerformerReference | Performer], Field(max_length=MAX_PERFORMERS)] | None = Field(
+        None, description="Defaults to the performers in the Stash group's scenes; [] shows none")
+
+
+class CoverJob(Model):
+    format: Literal["cover/v1"]
+    group: GroupReference | None = Field(None, description="Stash group that fills in the back and receives --publish")
+    size: Annotated[str, Field(pattern=r"^\d{3,4}x\d{3,4}$")] = "1240x1754"
+    background: Nonempty = "#2b3a67"
+    front: Front | None = None
+    back: Back | None = None
+    font: Nonempty | None = None
+    quality: Quality | None = None
+    encode: Encoding = Field(default_factory=Encoding)
+
+    @model_validator(mode="after")
+    def valid_cover(self):
+        if self.front is None and self.back is None:
+            raise ValueError("a cover needs front, back or both")
+        ImageColor.getrgb(self.background)
+        return self
+
+
+def compile_cover(compiler: CompactCompiler, job: CoverJob, preview: bool = False, overrides: dict | None = None, stash=None) -> ExecutionPlan:
+    width, height = map(int, job.size.split("x"))
+    short = min(width, height)
+    margin, side_margin, line = round(short * 0.055), round(width * 0.075), round(short * 0.06)
+    outputs: dict[str, Path] = {}
+    for side in ("front", "back"):
+        part = getattr(job, side)
+        if part is not None:
+            output = Path(part.output)
+            outputs[side] = (output if output.is_absolute() else compiler.root / output).resolve()
+            if output.suffix.lower() not in IMAGE_SUFFIXES:
+                raise ValueError(f"{side}.output: a cover needs an image extension such as .png")
+    if len(set(outputs.values())) != len(outputs):
+        raise ValueError("back.output: must differ from front.output")
+
+    first = next(iter(outputs.values()))
+    sheet = first.with_name(f"{first.stem}-preview.png")
+    compiler.job, compiler.preview = job, False
+    compiler.overrides = {key: value for key, value in (overrides or {}).items() if value is not None}
+    compiler.media_cache.clear()
+    scratch = scratch_directory(first, job)
+    finals = [sheet] if preview else list(outputs.values())
+    plan = compiler.plan = ExecutionPlan(output=str(finals[-1]), scratch=str(scratch), outputs=[str(path) for path in finals])
+
+    def overlay(entry: Appearance, style: str, label: str, text: str, area: list[int], layer: str = "front") -> dict:
+        try:
+            return {**compiler.text(entry, Appearance(style=style)), "text": text, "area": area, "layer": layer}
+        except Exception as exc:
+            raise ValueError(f"{label}: {exc}") from exc
+
+    def render(side: str, images: list[str], pictures: list[dict], overlays: list[dict], head: list[int] | None = None) -> None:
+        target = outputs[side] if not preview else sheet if len(outputs) == 1 else scratch / f"{side}.png"
+        plan.steps.append(PlannedStep(source=side, operation="render_cover", params={
+            "output_path": str(target), "clip_paths": images, "width": width, "height": height,
+            "background": job.background, "pictures": pictures, "overlays": overlays, "head": head,
+            **compiler.encoding(job, target.suffix.lower()),
+        }))
+
+    def still(source, label: str):
+        media = compiler.source(source, label)
+        if media.is_video:
+            raise ValueError(f"{label}: must be a still image")
+        return media
+
+    if job.front is not None:
+        subject = job.front.subject
+        label = "front.subject"
+        if isinstance(subject, Branch):
+            media = compiler.source(subject.input, label)
+            for index, step in enumerate(subject.steps):
+                media = compiler.compile_step(step, media, f"{label}.steps[{index}]", original=subject.input if index == 0 else None)
+        else:
+            media = compiler.source(subject, label)
+        if media.is_video:
+            raise ValueError(f"{label}: is a video; add a frame step to pick one picture")
+        head = job.front.head
+        render(
+            "front", [media.path], [{"area": [0, 0, width, height - margin], "fit": "height"}],
+            [overlay(text, "cover-title", f"front.texts[{index}]", text.text, [0, 0, width, height], text.layer)
+             for index, text in enumerate(job.front.texts)],
+            [round(head.left * width), round(head.top * height), round(head.right * width), round(head.bottom * height)] if head else None,
+        )
+
+    if job.back is not None:
+        text, performers = job.back.text, job.back.performers
+        if job.group is not None and (text is None or performers is None):
+            stash = stash or connect_stash()
+            group = stash.get_group_cover_info(job.group.rpartition(":")[2])
+            if text is None:
+                text = "\n".join(group["synopsis"].splitlines()) or None
+                if text is None:
+                    logging.getLogger("meme_engine").warning("%s has no synopsis; set back.text to add one", job.group)
+            if performers is None:
+                performers = [f"stash:performer:{performer['id']}" for performer in group["performers"]]
+                if len(performers) > MAX_PERFORMERS:
+                    raise ValueError(f"back.performers: {job.group} has {len(performers)} performers; list up to {MAX_PERFORMERS} here")
+        if not text and not performers:
+            raise ValueError("back: needs text, performers or a Stash group that has them")
+
+        images, pictures, overlays = [], [], []
+        credits_top = round(height * 0.49) if performers else height
+        if text:
+            area = [side_margin, margin, width - 2 * side_margin, credits_top - 2 * margin]
+            overlays.append(overlay(job.back, "cover-text", "back", text, area))
+        if performers:
+            overlays.append(overlay(Appearance(), "cover-credits", "back.heading", f"*{job.back.heading}*",
+                                    [side_margin, credits_top, width - 2 * side_margin, line]))
+        column = (width - 2 * side_margin) // max(1, len(performers or []))
+        pictures_top, names_top, gap = credits_top + line, height - margin - line, round(short * 0.018)
+        for index, performer in enumerate(performers or []):
+            label = f"back.performers[{index}]"
+            left = side_margin + index * column
+            if isinstance(performer, str):
+                stash = stash or connect_stash()
+                card = stash.get_performer_card(performer.rpartition(":")[2])
+                name, image = card["name"], performer if card["image_path"] else None
+            else:
+                name, image = performer.name, performer.image
+            if image is not None:
+                images.append(compiler.compile_step(Cutout(op="cutout"), still(image, label), label).path)
+                pictures.append({"area": [left + gap // 2, pictures_top, column - gap, names_top - pictures_top], "fit": "contain"})
+            overlays.append(overlay(Appearance(), "cover-credits", label, f"*{name}*", [left, names_top, column, line]))
+        render("back", images, pictures, overlays)
+
+    if preview and len(outputs) == 2:
+        plan.steps.append(PlannedStep(source="preview", operation="stack_media", params={
+            "path1": str(scratch / "front.png"), "path2": str(scratch / "back.png"),
+            "orientation": "horizontal", "output_path": str(sheet),
+        }))
+    plan.sources = sorted({media.path for media in compiler.media_cache.values()})
+    for output in {*outputs.values(), *finals}:
+        if str(output) in plan.sources:
+            raise ValueError(f"output: {output} must not overwrite an input source")
+    return plan
+
+
+def publish_cover(job: CoverJob, outputs: list[str], stash=None) -> None:
+    sides = [side for side in ("front", "back") if getattr(job, side) is not None]
+    (stash or connect_stash()).update_group_images(job.group.rpartition(":")[2], **dict(zip(sides, map(Path, outputs))))

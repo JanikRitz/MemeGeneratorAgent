@@ -1,8 +1,14 @@
+import base64
+import io
+import mimetypes
 import sys
 from pathlib import Path
 from typing import Any, List, Dict, Optional
+
+import requests
 from gql import Client, gql
 from gql.transport.requests import RequestsHTTPTransport
+from PIL import Image
 
 
 def _pick_preferred_file_path(files: List[Dict[str, Any]]) -> str:
@@ -58,6 +64,7 @@ class StashClient:
         headers = {}
         if api_key:
             headers["ApiKey"] = api_key  # Stash uses 'ApiKey' header if security is enabled
+        self.headers = headers
 
         self.transport = RequestsHTTPTransport(
             url=endpoint,
@@ -191,6 +198,71 @@ class StashClient:
         if visual_files:
           return _pick_preferred_file_path(visual_files)
         return ""
+
+    def get_performer_card(self, performer_id: Any) -> Dict[str, Any]:
+        """Return a performer's id, name and image URL; the URL is None without a picture."""
+        query = gql(
+            """
+            query FindPerformerCard($id: ID!) {
+              findPerformer(id: $id) { id name image_path }
+            }
+            """
+        )
+        performer = self.client.execute(query, variable_values={"id": str(performer_id)}).get("findPerformer")
+        if not performer:
+            raise ValueError(f"Stash performer {performer_id} was not found")
+        # Stash serves a placeholder drawing for performers without a picture.
+        if "default=true" in (performer.get("image_path") or ""):
+            performer["image_path"] = None
+        return performer
+
+    def download_performer_image(self, performer_id: Any, directory: Path) -> str:
+        """Save a performer's picture, which Stash keeps in its database, as a local file."""
+        performer = self.get_performer_card(performer_id)
+        if not performer["image_path"]:
+            raise ValueError(f"Stash performer {performer['name']!r} has no image")
+        response = requests.get(performer["image_path"], headers=self.headers, timeout=30)
+        response.raise_for_status()
+        with Image.open(io.BytesIO(response.content)) as image:
+            suffix = (image.format or "png").lower()
+        directory.mkdir(parents=True, exist_ok=True)
+        path = directory / f"performer-{performer['id']}.{suffix}"
+        path.write_bytes(response.content)
+        return str(path)
+
+    def get_group_cover_info(self, group_id: Any) -> Dict[str, Any]:
+        """Return a group's synopsis and the performers of its scenes, in scene order."""
+        query = gql(
+            """
+            query FindGroupCoverInfo($id: ID!) {
+              findGroup(id: $id) {
+                id
+                name
+                synopsis
+                scenes { performers { id name } }
+              }
+            }
+            """
+        )
+        group = self.client.execute(query, variable_values={"id": str(group_id)}).get("findGroup")
+        if not group:
+            raise ValueError(f"Stash group {group_id} was not found")
+        performers = {entry["id"]: entry for scene in group.get("scenes") or [] for entry in scene.get("performers") or []}
+        return {
+            "id": group["id"], "name": group["name"],
+            "synopsis": (group.get("synopsis") or "").strip(), "performers": list(performers.values()),
+        }
+
+    def update_group_images(self, group_id: Any, front: Optional[Path] = None, back: Optional[Path] = None) -> None:
+        """Replace a group's front and/or back image; a side left out keeps its current image."""
+        values: Dict[str, Any] = {"id": str(group_id)}
+        for field, path in (("front_image", front), ("back_image", back)):
+            if path is not None:
+                mime = mimetypes.guess_type(path.name)[0] or "image/png"
+                values[field] = f"data:{mime};base64,{base64.b64encode(path.read_bytes()).decode()}"
+        mutation = gql("mutation UpdateGroupImages($input: GroupUpdateInput!) { groupUpdate(input: $input) { id } }")
+        if not self.client.execute(mutation, variable_values={"input": values}).get("groupUpdate"):
+            raise ValueError(f"Stash did not update group {group_id}")
 
     def get_scene_bundle(self, scene_id: Any) -> Dict[str, Any]:
         """

@@ -12,7 +12,7 @@ from typing import Any, Callable
 from pydantic import Field
 
 from compact_jobs import (
-    Appearance, Branch, Caption, Captions, CompactJob, Concat, Crop, Flip, Model,
+    Appearance, Branch, Caption, Captions, CompactJob, Concat, Crop, Cutout, Flip, Frame, Model,
     Panel, Presets, Scale, Stack, StashScene, Trim,
 )
 from config_preparation import ConfigPreparationService
@@ -29,6 +29,10 @@ STYLES = {
     "subtitle": dict(font="inter-semibold", size="4.5%", color="#ffffff", align="center", at=0.9, padding=20, stroke=3, stroke_color="#000000", shadow=True, background="transparent", line_height=1.0, indent=0),
     "story": dict(font="arimo", size="4%", color="#ffffff", align="left", at="top", padding=16, stroke=0, stroke_color="#000000", shadow=False, background="#1f2937", line_height=1.0, indent=0),
     "outlined": dict(font="arimo-bold", size="5%", color="#ffffff", align="left", at="top", padding=20, stroke=3, stroke_color="#000000", shadow=False, background="#ffffff", line_height=0.9, indent=0),
+    "cover-title": dict(font="archivoblack", size="10%", gradient=["#ffb343", "#ba8231"], align="center", at=0.22, padding=40, stroke=0, stroke_color="#000000", shadow="soft", background="transparent", line_height=1.0, indent=0),
+    "cover-subtitle": dict(font="arimo-bold", size="12%", gradient=["#cdd2d8", "#ffffff", "#91969b"], align="center", at=0.81, padding=40, stroke=0, stroke_color="#000000", shadow="soft", background="transparent", line_height=1.0, indent=0),
+    "cover-text": dict(font="arimo", size="4.7%", color="#ffffff", align="center", at="center", padding=8, stroke=0, stroke_color="#000000", shadow=False, background="transparent", line_height=1.0, indent=0),
+    "cover-credits": dict(font="arimo-bold", size="4.4%", color="#ffffff", align="center", at="center", padding=4, stroke=1, stroke_color="#17213f", shadow=False, background="transparent", line_height=1.0, indent=0),
 }
 QUALITY = {
     "good": {"image": dict(image_quality=82, optimize=True), "video": dict(crf=20, preset="slow", bitrate="3000k", audio_bitrate="160k")},
@@ -37,7 +41,7 @@ QUALITY = {
     "super_crunchy": {"image": dict(image_quality=14, optimize=True), "video": dict(crf=40, preset="veryfast", bitrate="380k", audio_bitrate="40k")},
 }
 TEXT_KEYS = {
-    "font": "font_path", "size": "font_size", "color": "text_color", "box": "box", "align": "text_align", "at": "text_vertical_align",
+    "font": "font_path", "size": "font_size", "color": "text_color", "gradient": "gradient", "box": "box", "align": "text_align", "at": "text_vertical_align",
     "padding": "text_padding", "stroke": "stroke_width", "stroke_color": "stroke_fill",
     "shadow": "shadow_enabled", "background": "background_color", "line_height": "line_height",
     "paragraph_spacing": "paragraph_spacing", "indent": "paragraph_indent_px",
@@ -59,6 +63,7 @@ class ExecutionPlan(Model):
     scratch: str
     steps: list[PlannedStep] = Field(default_factory=list)
     sources: list[str] = Field(default_factory=list)
+    outputs: list[str] = Field(default_factory=list, description="Every final file, for jobs that produce more than one")
 
     def execute(self, engine, preview: bool = False, release: bool = False, force: bool = False, no_cache: bool = False, cache_dir: Path | None = None) -> str:
         from plan_executor import PlanExecutor
@@ -70,6 +75,13 @@ class ExecutionPlan(Model):
 def scratch_directory(output: Path, job: Model) -> Path:
     digest = hashlib.sha256(job.model_dump_json(by_alias=True).encode()).hexdigest()[:12]
     return output.parent / ".meme-scratch" / f"{digest}-{uuid.uuid4().hex}"
+
+
+def merge_style(base: dict, override: dict) -> dict:
+    merged = {**base, **override}
+    if "color" in override and "gradient" not in override:
+        merged.pop("gradient", None)
+    return merged
 
 
 @dataclass
@@ -96,7 +108,7 @@ class CompactCompiler:
         preset_values = presets or Presets()
         self.styles = dict(STYLES)
         for name, value in preset_values.styles.items():
-            self.styles[name] = {**STYLES.get(name, STYLES["meme"]), **value.model_dump(exclude_none=True)}
+            self.styles[name] = merge_style(STYLES.get(name, STYLES["meme"]), value.model_dump(exclude_none=True))
         self.quality = dict(QUALITY)
         for name, value in preset_values.quality.items():
             profile = self.quality.get(name, {})
@@ -154,13 +166,15 @@ class CompactCompiler:
             values["font"] = self.job.font
         for layer in (shared, entry):
             if layer is not None:
-                values.update({key: value for key, value in layer.model_dump(exclude_none=True).items() if key in TEXT_KEYS})
+                values = merge_style(values, {key: value for key, value in layer.model_dump(exclude_none=True).items() if key in TEXT_KEYS})
         if values.get("font"):
             self.engine._get_renderer(values["font"])
         from PIL import ImageColor
         for key in ("background", "stroke_color", "color"):
             if values.get(key, "transparent") != "transparent":
                 ImageColor.getcolor(values[key], "RGBA")
+        for color in values.get("gradient", ()):
+            ImageColor.getcolor(color, "RGBA")
         return {TEXT_KEYS[key]: value for key, value in values.items()}
 
     def encoding(self, step, suffix: str) -> dict:
@@ -199,7 +213,7 @@ class CompactCompiler:
 
     def _compile_step(self, step, media: Media, label: str, final: Path | None, original) -> Media:
         width, height, duration = media.width, media.height, media.duration
-        video = media.is_video or isinstance(step, (Trim, Concat, Captions))
+        video = (media.is_video or isinstance(step, (Trim, Concat, Captions))) and not isinstance(step, Frame)
         branch_paths = []
         if isinstance(step, Concat):
             if not shutil.which("ffprobe"):
@@ -270,6 +284,24 @@ class CompactCompiler:
             duration = (end - start) * (2 if step.boomerang else 1)
             operation = "trim_video"
             params.update(input_path=media.path, start_sec=start, end_sec=end, boomerang=step.boomerang)
+        elif isinstance(step, Frame):
+            if not media.is_video:
+                raise ValueError("frame requires video/GIF input")
+            if self.preview and Path(media.path).suffix.lower() in IMAGE_SUFFIXES:
+                raise ValueError("preview needs frame to be the first step")
+            if duration is not None and step.at >= duration:
+                raise ValueError(f"at must lie within the {duration:.2f}s video")
+            operation = "extract_frame"
+            params.update(input_path=media.path, at_sec=step.at)
+            duration = None
+        elif isinstance(step, Cutout):
+            if video:
+                raise ValueError("cutout requires a still image; add a frame step before it")
+            if requested_suffix not in {".png", ".webp"}:
+                raise ValueError("cutout needs a .png or .webp output to keep its transparency")
+            operation = "cutout_media"
+            params.update(input_path=media.path)
+            width = height = None
         elif isinstance(step, Scale):
             operation = "scale_media"
             params.update(input_path=media.path, max_long_side=step.max_long_side, max_short_side=step.max_short_side, upscale=step.upscale)
@@ -295,7 +327,7 @@ class CompactCompiler:
             operation = "flip_media"
             params.update(input_path=media.path, direction=step.direction)
         elif isinstance(step, (Caption, Captions, Panel)):
-            duration_override = step.duration or self.job.duration
+            duration_override = step.duration or getattr(self.job, "duration", None)
             if not media.is_video and video:
                 duration = duration_override or (max((item.end or 3.0 for item in step.items), default=3.0) if isinstance(step, Captions) else 5.0 if isinstance(step, Panel) else 3.0)
             if isinstance(step, Caption) and not video:
@@ -334,7 +366,7 @@ class CompactCompiler:
                         duration = max([duration or 0] + [item.end for item in items if item.end is not None])
         elif isinstance(step, Stack):
             operation = "stack_media"
-            params.update(path1=media.path, path2=other.path, orientation=step.direction, duration_sec=step.duration or self.job.duration or 3.0)
+            params.update(path1=media.path, path2=other.path, orientation=step.direction, duration_sec=step.duration or getattr(self.job, "duration", None) or 3.0)
             duration = None
         elif isinstance(step, Concat):
             operation = "concatenate_clips"
