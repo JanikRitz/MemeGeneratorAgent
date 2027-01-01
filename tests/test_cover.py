@@ -180,6 +180,15 @@ class CoverTests(unittest.TestCase):
                 cover(front=front(headroom=value))
         cover(front=front(headroom=0.5))
 
+    def test_bottom_margin_sets_front_picture_area_inset(self):
+        top = round(0.12 * 500)
+        for fields, expected_height in (({"bottom_margin": 0}, 500 - top),
+                                        ({}, 500 - round(320 * 0.055) - top)):
+            with self.subTest(fields=fields):
+                plan = self.compile(cover(front=front(headroom=0.12, **fields)))
+                area = plan.steps[-1].params["pictures"][0]["area"]
+                self.assertEqual(area[3], expected_height)
+
     def test_video_subject_needs_a_frame(self):
         from moviepy import ColorClip
         with ColorClip((64, 48), color=(0, 200, 0), duration=1) as clip:
