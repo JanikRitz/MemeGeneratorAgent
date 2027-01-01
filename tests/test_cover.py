@@ -167,6 +167,19 @@ class CoverTests(unittest.TestCase):
         self.assertEqual(pixels["behind-head"], ((255, 255, 0), red))
         self.assertEqual(pixels["front"], ((0, 0, 255), (0, 0, 255)))
 
+    def test_headroom_moves_subject_top_without_changing_bottom(self):
+        red, black = (255, 0, 0), (0, 0, 0)
+        for fields, expected in (({}, [red, red, red, red, black]),
+                                 ({"headroom": 0.2}, [black, black, red, red, black])):
+            with self.subTest(fields=fields):
+                self.render(cover(front=front(**fields), background="#000000", shading="flat"))
+                with Image.open(self.root / "front.png") as image:
+                    self.assertEqual([image.getpixel((160, y)) for y in (0, 99, 100, 481, 482)], expected)
+        for value in (-0.01, 0.51):
+            with self.subTest(headroom=value), self.assertRaises(ValueError):
+                cover(front=front(headroom=value))
+        cover(front=front(headroom=0.5))
+
     def test_video_subject_needs_a_frame(self):
         from moviepy import ColorClip
         with ColorClip((64, 48), color=(0, 200, 0), duration=1) as clip:

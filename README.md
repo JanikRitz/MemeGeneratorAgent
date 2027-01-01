@@ -240,6 +240,7 @@ Without `group`, give `back` a `text`, `performers` or both. A performer without
 | `background` | A quoted color |
 | `shading` | How the background gets darker towards the bottom: `default`, `soft` or `flat`. Change these or add your own in [config/presets.yaml](config/presets.yaml). |
 | `front.subject` | A file, or `input` plus `steps` to edit it first. A video needs a `frame` step. It is scaled to the cover's height. |
+| `front.headroom` | Empty space above the subject for the title, as a share of the cover height (e.g. `0.12`); the subject is pushed down and scaled to fit. |
 | `front.head` | Oval around the head; needed for `behind-head`. `left`, `right`, `top`, `bottom` are positions on the cover from `0` to `1`. |
 | `front.texts` | Each has `text`, `layer` and any style field |
 | `back.text` | Text in the upper half; also takes style fields |

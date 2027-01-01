@@ -67,6 +67,7 @@ class Head(Model):
 class Front(Model):
     output: Nonempty
     subject: Source | Branch
+    headroom: Annotated[float, Field(ge=0, le=0.5)] = Field(0.0, description="Empty space above the subject, as a share of the cover height")
     head: Head | None = None
     segments: Annotated[list[CoverSegment], Field(min_length=1)] | None = None
     texts: list[CoverText] = Field(default_factory=list)
@@ -184,8 +185,9 @@ def compile_cover(compiler: CompactCompiler, job: CoverJob, preview: bool = Fals
                     "input_path": media.path, "output_path": masks[segment.name], "model": SAM_MODEL,
                     "boxes": [hint.box for hint in segment.hints],
                 }))
+        top = round(job.front.headroom * height)
         render(
-            "front", [media.path, *masks.values()], [{"area": [0, 0, width, height - margin], "fit": "height"}],
+            "front", [media.path, *masks.values()], [{"area": [0, top, width, height - margin - top], "fit": "height"}],
             [overlay(text, "cover-title", f"front.texts[{index}]", text.text, [0, 0, width, height], text.layer, text.behind)
              for index, text in enumerate(job.front.texts)],
             [round(head.left * width), round(head.top * height), round(head.right * width), round(head.bottom * height)] if head else None,
