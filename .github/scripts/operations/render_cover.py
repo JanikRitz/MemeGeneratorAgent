@@ -12,7 +12,7 @@ from .registry import register_operation
 
 def shaded_background(width: int, height: int, color: str) -> Image.Image:
     base = ImageColor.getrgb(color)[:3]
-    shades = [tuple(min(255, round(channel * factor)) for channel in base) for factor in (1.09, 0.97)]
+    shades = [tuple(min(255, round(channel * factor)) for channel in base) for factor in (1.16, 0.86)]
     return vertical_gradient(width, height, shades).convert("RGBA")
 
 
