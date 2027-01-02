@@ -60,6 +60,10 @@ class CoverValidationTests(unittest.TestCase):
             with self.subTest(bottom_margin=value), self.assertRaises(ValueError):
                 cover(front=front(bottom_margin=value))
 
+    def test_invalid_subject_alignment_is_rejected(self):
+        with self.assertRaises(ValueError):
+            cover(front=front(subject_align="middle"))
+
     def test_background_colors_are_validated(self):
         for background in ("not-a-color", [], ["red"], ["red", ""], ["red", "not-a-color"]):
             with self.subTest(background=background), self.assertRaises(ValueError):
@@ -220,6 +224,28 @@ class CoverTests(unittest.TestCase):
                 plan = self.compile(cover(front=front(headroom=0.12, bottom_margin=margin)))
                 area = plan.steps[-1].params["pictures"][0]["area"]
                 self.assertEqual(area[1] + area[3], 500 - round(margin * 500))
+
+    def test_subject_alignment(self):
+        Image.new("RGB", (40, 100), "red").save(self.root / "subject.png")
+        for fields, bounds in (({}, (63, 0, 256, 482)),
+                               ({"subject_align": "center"}, (63, 0, 256, 482)),
+                               ({"subject_align": "left"}, (0, 0, 193, 482)),
+                               ({"subject_align": "right"}, (127, 0, 320, 482))):
+            with self.subTest(fields=fields):
+                self.render(cover(front=front(**fields), background="#000000", shading="flat"))
+                with Image.open(self.root / "front.png") as image:
+                    self.assertEqual(image.getbbox(), bounds)
+
+    def test_segment_mask_follows_subject_alignment(self):
+        Image.new("RGB", (40, 100), "red").save(self.root / "subject.png")
+        segments = [{"name": "head", "hints": [{"box": [0.4, 0.2, 0.6, 0.8]}]}]
+        text = {"text": ".", "behind": ["head"], "background": "#ffff00", "color": "#ffff00", "shadow": False}
+        for align, inside, outside in (("left", 96, 223), ("right", 223, 96)):
+            with self.subTest(align=align), self.fake_sam():
+                self.render(cover(front=front(subject_align=align, segments=segments, texts=[text])))
+                with Image.open(self.root / "front.png") as image:
+                    self.assertEqual(image.getpixel((inside, 250)), (255, 0, 0))
+                    self.assertEqual(image.getpixel((outside, 250)), (255, 255, 0))
 
     def test_video_subject_needs_a_frame(self):
         from moviepy import ColorClip

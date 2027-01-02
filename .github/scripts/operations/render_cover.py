@@ -23,15 +23,16 @@ def shaded_background(width: int, height: int, color: str | list[str], shading: 
     return vertical_gradient(width, height, shades).convert("RGBA")
 
 
-def place_picture(size: tuple[int, int], picture: Image.Image, area: list[int], fit: str) -> Image.Image:
-    """Return a full-size layer with the picture centered on the bottom edge of its area."""
+def place_picture(size: tuple[int, int], picture: Image.Image, area: list[int], fit: str, align: str = "center") -> Image.Image:
+    """Return a full-size layer with the picture aligned to the bottom of its area."""
     left, top, width, height = area
     scale = height / picture.height
     if fit == "contain":
         scale = min(scale, width / picture.width)
     picture = picture.resize((max(1, round(picture.width * scale)), max(1, round(picture.height * scale))), Image.Resampling.LANCZOS)
     layer = Image.new("RGBA", size, (0, 0, 0, 0))
-    layer.paste(picture, (left + (width - picture.width) // 2, top + height - picture.height))
+    offset = {"left": 0, "center": (width - picture.width) // 2, "right": width - picture.width}[align]
+    layer.paste(picture, (left + offset, top + height - picture.height))
     return layer
 
 
@@ -59,7 +60,7 @@ class RenderCoverOperation(OperationHandler):
         pictures = Image.new("RGBA", size, (0, 0, 0, 0))
         for path, picture in zip(params["clip_paths"], params["pictures"]):
             with Image.open(engine.resolve_path(path)) as image:
-                pictures.alpha_composite(place_picture(size, image.convert("RGBA"), picture["area"], picture["fit"]))
+                pictures.alpha_composite(place_picture(size, image.convert("RGBA"), picture["area"], picture["fit"], picture.get("align", "center")))
 
         layers = {name: Image.new("RGBA", size, (0, 0, 0, 0)) for name in ("behind-subject", "behind-head", "front")}
         mask_paths = params["clip_paths"][len(params["pictures"]):]
@@ -90,7 +91,7 @@ class RenderCoverOperation(OperationHandler):
         with Image.open(path) as mask:
             layer = Image.new("RGBA", mask.size, (0, 0, 0, 0))
             layer.putalpha(mask.convert("L"))
-        return place_picture(size, layer, picture["area"], picture["fit"]).getchannel("A")
+        return place_picture(size, layer, picture["area"], picture["fit"], picture.get("align", "center")).getchannel("A")
 
     @staticmethod
     def _text(engine: Any, overlay: Dict[str, Any], width: int, height: int, area_width: int, area_height: int) -> Image.Image:
