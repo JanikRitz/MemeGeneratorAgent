@@ -237,8 +237,8 @@ Without `group`, give `back` a `text`, `performers` or both. A performer without
 | --- | --- |
 | `group` | Optional Stash group: `stash:group:<id>` |
 | `size` | Width x height in pixels; `1240x1754` by default |
-| `background` | A quoted color |
-| `shading` | How the background gets darker towards the bottom: `default`, `soft` or `flat`. Change these or add your own in [config/presets.yaml](config/presets.yaml). |
+| `background` | A quoted color, or a list of at least two colors for a vertical gradient from top to bottom, e.g. `["#5e6171", "#1b2d44"]`. |
+| `shading` | How a single-color background gets darker towards the bottom: `default`, `soft` or `flat`. Ignored for a color list. Change these or add your own in [config/presets.yaml](config/presets.yaml). |
 | `front.subject` | A file, or `input` plus `steps` to edit it first. A video needs a `frame` step. It is scaled to the cover's height. |
 | `front.headroom` | Empty space above the subject for the title, as a share of the cover height (e.g. `0.12`); the subject is pushed down and scaled to fit. |
 | `front.bottom_margin` | Empty space below the subject, as a share of the cover height (e.g. `0` to reach the bottom edge); negative values bleed past and crop at the bottom edge. Defaults to `0.055`. |

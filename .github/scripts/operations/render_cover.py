@@ -10,13 +10,16 @@ from .base import OperationContext, OperationHandler
 from .registry import register_operation
 
 
-def shaded_background(width: int, height: int, color: str, shading: list[float]) -> Image.Image:
-    base = ImageColor.getrgb(color)[:3]
-    shades = [(
-        min(255, round(base[0] * factor)),
-        min(255, round(base[1] * factor)),
-        min(255, round(base[2] * factor)),
-    ) for factor in shading]
+def shaded_background(width: int, height: int, color: str | list[str], shading: list[float]) -> Image.Image:
+    if isinstance(color, list):
+        shades = [ImageColor.getrgb(stop)[:3] for stop in color]
+    else:
+        base = ImageColor.getrgb(color)[:3]
+        shades = [(
+            min(255, round(base[0] * factor)),
+            min(255, round(base[1] * factor)),
+            min(255, round(base[2] * factor)),
+        ) for factor in shading]
     return vertical_gradient(width, height, shades).convert("RGBA")
 
 

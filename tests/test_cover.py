@@ -60,6 +60,12 @@ class CoverValidationTests(unittest.TestCase):
             with self.subTest(bottom_margin=value), self.assertRaises(ValueError):
                 cover(front=front(bottom_margin=value))
 
+    def test_background_colors_are_validated(self):
+        for background in ("not-a-color", [], ["red"], ["red", ""], ["red", "not-a-color"]):
+            with self.subTest(background=background), self.assertRaises(ValueError):
+                cover(front=front(), background=background)
+        cover(front=front(), background=["red", "#00ff00", "blue"])
+
 
 @unittest.skipUnless(Path(ARIAL).exists(), "requires Arial")
 class CoverTests(unittest.TestCase):
@@ -96,6 +102,19 @@ class CoverTests(unittest.TestCase):
         self.assertEqual(corners(shading="flat"), (64, 64))
         with self.assertRaisesRegex(ValueError, "unknown shading 'nope'; available: .*mine"):
             corners(shading="nope")
+
+    def test_color_list_background_renders_gradient_without_shading(self):
+        for colors, expected in (
+            (["#5e6171", "#1b2d44"], [(94, 97, 113), (27, 45, 68)]),
+            (["red", "lime", "blue"], [(255, 0, 0), (0, 0, 255)]),
+        ):
+            with self.subTest(colors=colors):
+                self.render(cover(background=colors, shading="flat", back={"output": "back.png", "text": "."}))
+                with Image.open(self.root / "back.png") as image:
+                    for y, color in zip((0, 499), expected):
+                        self.assertEqual(image.crop((0, y, image.width, y + 1)).getcolors(), [(image.width, color)])
+                    if len(colors) == 3:
+                        self.assertEqual(image.getpixel((0, 249)), (1, 254, 0))
 
     def test_group_fills_in_only_what_the_job_leaves_out(self):
         job = cover(group="stash:group:7", back={"output": "back.png"})

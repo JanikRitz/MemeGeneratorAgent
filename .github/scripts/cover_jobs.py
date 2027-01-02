@@ -103,7 +103,7 @@ class CoverJob(Model):
     format: Literal["cover/v1"]
     group: GroupReference | None = Field(None, description="Stash group that fills in the back and receives --publish")
     size: Annotated[str, Field(pattern=r"^\d{3,4}x\d{3,4}$")] = "1240x1754"
-    background: Nonempty = "#2b3a67"
+    background: Nonempty | Annotated[list[Nonempty], Field(min_length=2)] = "#2b3a67"
     shading: Nonempty = Field("default", description="Background shading preset from config/presets.yaml")
     front: Front | None = None
     back: Back | None = None
@@ -115,7 +115,8 @@ class CoverJob(Model):
     def valid_cover(self):
         if self.front is None and self.back is None:
             raise ValueError("a cover needs front, back or both")
-        ImageColor.getrgb(self.background)
+        for color in [self.background] if isinstance(self.background, str) else self.background:
+            ImageColor.getrgb(color)
         return self
 
 
